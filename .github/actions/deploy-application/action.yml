@@ -64,31 +64,43 @@ runs:
       uses: actions/checkout@v3
     - name: Setup SSH
       shell: bash
+      env:
+        SERVER_KEY: ${{ inputs.server_key }}
       run: |
-        mkdir -p ~/.ssh
-        echo "${{ inputs.server_key }}" > server_key.pem
-        chmod 600 server_key.pem
+        umask 077
+        printf '%s\n' "$SERVER_KEY" > "$RUNNER_TEMP/solawi-deploy-key.pem"
     - name: Run Ansible playbook to deploy application
       shell: bash
       env:
         ANSIBLE_HOST_KEY_CHECKING: "false"
+        SERVER_ADDRESS: ${{ inputs.server_address }}
+        SERVER_USER: ${{ inputs.server_user }}
+        APPLICATION_VERSION: ${{ inputs.application_version }}
+        ENVIRONMENT_LETTER: ${{ inputs.environment }}
+        BACKEND_IMAGE_NAME: ${{ inputs.backend_image_name }}
+        FRONTEND_IMAGE_NAME: ${{ inputs.frontend_image_name }}
+        FRONTEND_DOMAIN: ${{ inputs.frontend_domain }}
+        BACKEND_DOMAIN: ${{ inputs.backend_domain }}
+        APPLICATION_OWNER_USERNAME: ${{ inputs.application_owner_username }}
+        GHCR_USER: ${{ inputs.ghcr_user }}
+        DEPLOY_MYSQL_PASSWORD: ${{ inputs.mysql_password }}
+        DEPLOY_JWT_SECRET: ${{ inputs.jwt_secret }}
+        DEPLOY_APPLICATION_OWNER_PASSWORD: ${{ inputs.application_owner_password }}
+        DEPLOY_SMTP_PASSWORD: ${{ inputs.smtp_password }}
+        DEPLOY_GHCR_PAT: ${{ inputs.ghcr_pat }}
       run: |
+        trap 'rm -f "$RUNNER_TEMP/solawi-deploy-key.pem"' EXIT
         ansible-galaxy install -r ./infrastructure/ansible/install-server.requirements.yml
         ansible-playbook \
-        -i ${{ inputs.server_address }}, \
-        -u ${{ inputs.server_user }} \
-        --private-key server_key.pem \
-        -e 'application_version=${{ inputs.application_version }}' \
-        -e 'environment_letter=${{ inputs.environment }}' \
-        -e 'mysql_password=${{ inputs.mysql_password }}' \
-        -e 'backend_image_name=${{ inputs.backend_image_name }}' \
-        -e 'frontend_image_name=${{ inputs.frontend_image_name }}' \
-        -e 'frontend_domain=${{ inputs.frontend_domain }}' \
-        -e 'backend_domain=${{ inputs.backend_domain }}' \
-        -e 'jwt_secret=${{ inputs.jwt_secret }}' \
-        -e 'application_owner_username=${{ inputs.application_owner_username }}' \
-        -e 'application_owner_password=${{ inputs.application_owner_password }}' \
-        -e 'smtp_password=${{inputs.smtp_password}}' \
-        -e 'ghcr_pat=${{inputs.ghcr_pat}}' \
-        -e 'ghcr_user=${{inputs.ghcr_user}}' \
+        -i "$SERVER_ADDRESS," \
+        -u "$SERVER_USER" \
+        --private-key "$RUNNER_TEMP/solawi-deploy-key.pem" \
+        -e "application_version=$APPLICATION_VERSION" \
+        -e "environment_letter=$ENVIRONMENT_LETTER" \
+        -e "backend_image_name=$BACKEND_IMAGE_NAME" \
+        -e "frontend_image_name=$FRONTEND_IMAGE_NAME" \
+        -e "frontend_domain=$FRONTEND_DOMAIN" \
+        -e "backend_domain=$BACKEND_DOMAIN" \
+        -e "application_owner_username=$APPLICATION_OWNER_USERNAME" \
+        -e "ghcr_user=$GHCR_USER" \
         ./infrastructure/ansible/deploy-application.yml
