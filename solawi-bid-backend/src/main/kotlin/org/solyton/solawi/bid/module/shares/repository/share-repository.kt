@@ -309,6 +309,12 @@ fun Transaction.updateShareSubscription(
     coSubscribers: List<Username>,
     modifier: UUID
 ): ShareSubscriptionEntity {
+    val lockedFiscalYear = lockShareOfferFiscalYear(shareOfferId)
+    if (ShareSubscriptionsTable.selectAll().where {
+        ShareSubscriptionsTable.id eq shareSubscriptionId
+    }.forUpdate().empty()) {
+        throw ShareException.NoSuchShareSubscription(shareSubscriptionId.toString())
+    }
     val shareSubscription = validatedShareSubscription(shareSubscriptionId)
 
     val shareOfferChanged = shareSubscription.shareOffer.id.value != shareOfferId
@@ -324,6 +330,9 @@ fun Transaction.updateShareSubscription(
     val totalAmountChanged = pricePerShareChanged || numberOfSharesChanged
 
     if(shareOfferChanged || fiscalYearChanged || pricePerShareChanged) {
+        if (lockedFiscalYear != fiscalYearId) {
+            throw ShareException.FiscalYearMismatch(fiscalYearId.toString(), shareOfferId.toString())
+        }
         val shareOffer = validatedShareOffer(shareOfferId)
         val fiscalYear = validatedFiscalYear(fiscalYearId)
         validateSubscription(shareOffer, fiscalYear)
