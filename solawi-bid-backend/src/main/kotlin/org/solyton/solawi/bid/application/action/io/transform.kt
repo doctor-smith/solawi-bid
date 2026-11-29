@@ -65,6 +65,7 @@ fun Result.Failure.Exception.transform(): Pair<HttpStatusCode, Result.Failure.Me
             is ShareException.InvalidPricing -> HttpStatusCode.BadRequest
             is ShareException.DuplicateNameOfShareTypeAtProvider -> HttpStatusCode.Conflict
             is ShareException.CannotDeleteShareOffer -> HttpStatusCode.Conflict
+            is ShareException.CannotChangeFiscalYearOfSubscribedOffer -> HttpStatusCode.Conflict
             is ShareException.CannotDeleteShareSubscription -> HttpStatusCode.Conflict
             is ShareException.CannotDeleteShareType -> HttpStatusCode.Conflict
             is ShareException.CannotDeleteShareTypesOfProvider -> HttpStatusCode.Conflict

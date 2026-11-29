@@ -58,13 +58,17 @@ class SharesTenantRoutingTests {
             val sourceToken = client.getTestToken(SOURCE_USER)
             val destinationToken = client.getTestToken(DESTINATION_USER)
             val (providers, source, destination) = transaction(database) { seedShares() }
+            val unsubscribedOfferId = transaction(database) {
+                val type = createShareType(providers.source.organizationId, "Unsubscribed", "unsubscribed", "Test", UUID_ZERO)
+                createShareOffer(type.id.value, source.fiscalYearId, 20.0, StoredPricingType.FIXED, false, UUID_ZERO).id.value
+            }
 
             val update = UpdateShareOffer(
-                source.offerId.toString(), providers.destination.organizationId.toString(),
+                unsubscribedOfferId.toString(), providers.destination.organizationId.toString(),
                 destination.typeId.toString(), destination.fiscalYearId.toString(), 28.0, PricingType.FIXED, false
             )
             fun storedOffer() = transaction(database) {
-                val offer = assertNotNull(ShareOfferEntity.findById(source.offerId))
+                val offer = assertNotNull(ShareOfferEntity.findById(unsubscribedOfferId))
                 offer.toApiType() to offer.modifiedBy
             }
             val before = storedOffer()
@@ -87,6 +91,41 @@ class SharesTenantRoutingTests {
             assertEquals(update.fiscalYearId, after.fiscalYear.id)
             assertEquals(update.price, after.price)
             assertEquals(providers.sourceUserId, changedBy)
+        }
+    }
+
+    @Api @Test
+    fun shareOfferFiscalYearCannotChangeWhenSubscriptionsExist() = runBlocking {
+        testApplication {
+            val database = useApplicationTestDatabase()
+            val token = client.getTestToken(SOURCE_USER)
+            val (providers, source, _) = transaction(database) { seedShares() }
+            val nextYearId = transaction(database) {
+                val start = DateTime(2027, 1, 1, 0, 0, DateTimeZone.UTC)
+                createFiscalYear(providers.source.organizationId, start, start.plusYears(1).minusDays(1), UUID_ZERO).id.value
+            }
+            val update = UpdateShareOffer(
+                source.offerId.toString(), providers.source.organizationId.toString(),
+                source.typeId.toString(), nextYearId.toString(), 28.0, PricingType.FIXED, false
+            )
+            fun storedOffer() = transaction(database) {
+                val offer = assertNotNull(ShareOfferEntity.findById(source.offerId))
+                offer.toApiType() to offer.modifiedBy
+            }
+            val before = storedOffer()
+            assertEquals(
+                HttpStatusCode.Conflict,
+                client.patchInContext("shares/offers/update", token, providers.source.contextId, update)
+            )
+            assertEquals(before, storedOffer())
+            assertEquals(
+                HttpStatusCode.OK,
+                client.patchInContext(
+                    "shares/offers/update", token, providers.source.contextId,
+                    update.copy(fiscalYearId = source.fiscalYearId.toString())
+                )
+            )
+            assertEquals(28.0, storedOffer().first.price)
         }
     }
 
