@@ -265,12 +265,54 @@ class ShareOfferMySqlConcurrencyTest {
     }
 
     @Test
+    fun `import committed first prevents offer year change`() {
+        val fixture = fixture()
+        val firstReady = CountDownLatch(1)
+        val finishFirst = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val first = pool.submit {
+                transaction(database) {
+                    importShareSubscriptions(
+                        false, fixture.provider, fixture.year,
+                        listOf(ShareToImport(fixture.offer, fixture.profile, fixture.point, 1, null, null, ShareStatus.PendingActivation, emptyList())),
+                        UUID_ZERO
+                    )
+                    firstReady.countDown()
+                    check(finishFirst.await(20, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(firstReady.await(20, TimeUnit.SECONDS))
+            val second = pool.submit {
+                secondStarted.countDown()
+                transaction(database) {
+                    updateShareOffer(fixture.offer, fixture.type, fixture.nextYear, 20.0, PricingType.FIXED, false, UUID_ZERO)
+                }
+            }
+            assertTrue(secondStarted.await(20, TimeUnit.SECONDS))
+            assertFailsWith<TimeoutException> { second.get(500, TimeUnit.MILLISECONDS) }
+            finishFirst.countDown()
+            first.get(20, TimeUnit.SECONDS)
+            assertIs<ShareException.CannotChangeFiscalYearOfSubscribedOffer>(
+                assertFailsWith<ExecutionException> { second.get(20, TimeUnit.SECONDS) }.cause
+            )
+            transaction(database) {
+                val offer = requireNotNull(ShareOfferEntity.findById(fixture.offer))
+                assertEquals(fixture.year, offer.fiscalYear.id.value)
+                assertEquals(listOf(fixture.year), offer.shareSubscriptions.map { it.fiscalYear.id.value })
+            }
+        } finally {
+            finishFirst.countDown()
+            pool.shutdownNow()
+            assertTrue(pool.awaitTermination(20, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
     fun `rollover uses the offer year committed before it`() {
         val fixture = fixture()
-        val subscription = existingSubscription(fixture)
-        transaction(database) {
-            requireNotNull(ShareSubscriptionEntity.findById(subscription)).status = statusEntity(ShareStatus.Subscribed)
-        }
+        val subscription = rolloverSource(fixture)
         val firstReady = CountDownLatch(1)
         val finishFirst = CountDownLatch(1)
         val secondStarted = CountDownLatch(1)
@@ -306,6 +348,49 @@ class ShareOfferMySqlConcurrencyTest {
         }
     }
 
+    @Test
+    fun `rollover committed first prevents offer year change`() {
+        val fixture = fixture()
+        val subscription = rolloverSource(fixture)
+        val firstReady = CountDownLatch(1)
+        val finishFirst = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val first = pool.submit {
+                transaction(database) {
+                    rollover(subscription, fixture.offer, ChangedBy.PROVIDER, UUID_ZERO)
+                    firstReady.countDown()
+                    check(finishFirst.await(20, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(firstReady.await(20, TimeUnit.SECONDS))
+            val second = pool.submit {
+                secondStarted.countDown()
+                transaction(database) {
+                    updateShareOffer(fixture.offer, fixture.type, fixture.nextYear, 20.0, PricingType.FIXED, false, UUID_ZERO)
+                }
+            }
+            assertTrue(secondStarted.await(20, TimeUnit.SECONDS))
+            assertFailsWith<TimeoutException> { second.get(500, TimeUnit.MILLISECONDS) }
+            finishFirst.countDown()
+            first.get(20, TimeUnit.SECONDS)
+            assertIs<ShareException.CannotChangeFiscalYearOfSubscribedOffer>(
+                assertFailsWith<ExecutionException> { second.get(20, TimeUnit.SECONDS) }.cause
+            )
+            transaction(database) {
+                val offer = requireNotNull(ShareOfferEntity.findById(fixture.offer))
+                assertEquals(fixture.year, offer.fiscalYear.id.value)
+                assertEquals(listOf(fixture.year), offer.shareSubscriptions.map { it.fiscalYear.id.value })
+                assertEquals(ShareStatus.RollingOver, ShareStatus.from(requireNotNull(ShareSubscriptionEntity.findById(subscription)).status.name))
+            }
+        } finally {
+            finishFirst.countDown()
+            pool.shutdownNow()
+            assertTrue(pool.awaitTermination(20, TimeUnit.SECONDS))
+        }
+    }
+
     private fun org.jetbrains.exposed.sql.Transaction.reassign(subscription: UUID, fixture: Fixture) =
         updateShareSubscription(
             subscription, fixture.offer, fixture.profile, ShareStatus.PendingActivation, fixture.point,
@@ -317,6 +402,18 @@ class ShareOfferMySqlConcurrencyTest {
         val sourceType = createShareType(target.shareType.providerId, "Source", "source", "Source", UUID_ZERO)
         val sourceOffer = createShareOffer(sourceType.id.value, fixture.year, 20.0, PricingType.FIXED, false, UUID_ZERO)
         createShareSubscription(sourceOffer.id.value, fixture.profile, fixture.point, fixture.year, 1, null, null, UUID_ZERO).id.value
+    }
+
+    private fun rolloverSource(fixture: Fixture): UUID = transaction(database) {
+        val start = DateTime(2025, 1, 1, 0, 0, DateTimeZone.UTC)
+        val previousYear = createFiscalYear(fixture.provider, start, start.plusYears(1).minusDays(1), UUID_ZERO)
+        val sourceType = createShareType(fixture.provider, "Source", "source", "Source", UUID_ZERO)
+        val sourceOffer = createShareOffer(sourceType.id.value, previousYear.id.value, 20.0, PricingType.FIXED, false, UUID_ZERO)
+        val subscription = createShareSubscription(
+            sourceOffer.id.value, fixture.profile, fixture.point, previousYear.id.value, 1, null, null, UUID_ZERO
+        )
+        subscription.status = statusEntity(ShareStatus.Subscribed)
+        subscription.id.value
     }
 
     private fun fixture(): Fixture = transaction(database) {
