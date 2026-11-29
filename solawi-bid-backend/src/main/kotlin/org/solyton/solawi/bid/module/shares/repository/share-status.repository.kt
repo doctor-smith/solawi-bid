@@ -9,6 +9,7 @@ import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.joda.time.DateTime
 import org.solyton.solawi.bid.module.banking.repository.syncSepaPaymentTemplate
+import org.solyton.solawi.bid.module.banking.repository.validatedFiscalYear
 import org.solyton.solawi.bid.module.banking.schema.SepaMandateDataMapping
 import org.solyton.solawi.bid.module.banking.schema.SepaMandateDataMappings
 import org.solyton.solawi.bid.module.shares.data.internal.ChangeReason
@@ -166,6 +167,7 @@ fun Transaction.rollover(
     changedBy: ChangedBy,
     modifiedBy: UUID?
 ): List<ShareSubscriptionEntity> {
+    val targetFiscalYear = validatedFiscalYear(lockShareOfferFiscalYear(toShareOfferId))
     val shareSubscription = ShareSubscriptionEntity.findById(shareSubscriptionId)
         ?: throw ShareException.NoSuchShareSubscription(shareSubscriptionId.toString())
 
@@ -195,7 +197,7 @@ fun Transaction.rollover(
         createdBy = changesDoneBy
         this.status = statusEntity(ShareStatus.PendingActivation)
         shareOffer = toShareOffer
-        fiscalYear = toShareOffer.fiscalYear
+        fiscalYear = targetFiscalYear
         userProfile = shareSubscription.userProfile
         distributionPoint = shareSubscription.distributionPoint
         numberOfShares = shareSubscription.numberOfShares
