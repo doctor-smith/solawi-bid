@@ -22,6 +22,13 @@ class PersonalDataPage(private val page: Page) : TestPage(page, "app/private/dat
         page.waitForLoadingToFinish()
     }
 
+    fun requireMissingProfile() {
+        val create = page.getByDataId("private-data.page.profile.create")
+        val edit = page.getByDataId("private-data.page.profile.edit")
+        PlaywrightAssertions.assertThat(create.or(edit).first()).isVisible()
+        check(!edit.isVisible) { "An incomplete profile already exists; refusing to overwrite it" }
+    }
+
     @Suppress("LongParameterList")
     fun createProfile(
         title: String?,
@@ -39,7 +46,7 @@ class PersonalDataPage(private val page: Page) : TestPage(page, "app/private/dat
         stateOrProvince: String
     ): UserProfile {
         // assumes user to be on the personal data page
-        page.clickOn("private-data.page.profile.chevron")
+        requireMissingProfile()
         page.clickOn("private-data.page.profile.create")
 
         val modal = page.getByDataId("upsert-user-profile.modal")

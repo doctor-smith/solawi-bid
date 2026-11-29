@@ -2,6 +2,7 @@ package org.solyton.solawi.bid.module.user.action.user
 
 import org.evoleq.exposedx.transaction.resultTransaction
 import org.evoleq.ktorx.Action
+import org.evoleq.ktorx.Contextual
 import org.evoleq.ktorx.DbAction
 import org.evoleq.ktorx.KlAction
 import org.evoleq.ktorx.result.Result
@@ -32,6 +33,16 @@ val GetAllUsers: KlAction<Result<GetUsers>, Result<Users>> = KlAction{_ -> DbAct
     })
     } x database
  } }
+
+@MathDsl
+val ReadUsersOfOrganization: KlAction<Result<Contextual<String>>, Result<Users>> = KlAction { result ->
+    DbAction { database -> result bindSuspend { request -> resultTransaction(database) {
+        val organization = requireManagedOrganization(request.userId, request.data)
+        Users(organization.members.map { member ->
+            User(member.id.value.toString(), member.username, member.status.toApiType())
+        })
+    } } x database }
+}
 
 @MathDsl
 val GetUserById: suspend (Result<UUID>)->Action<Result<UserEntity>> = {id -> DbAction {

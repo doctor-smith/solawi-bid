@@ -9,7 +9,10 @@ typealias ApiUserProfiles = UserProfiles
 
 
 @Serializable
-data class UserProfiles(val all: List<UserProfile>)
+data class UserProfiles(
+    val all: List<UserProfile>,
+    val personalProfileRequired: Boolean = true
+)
 
 @Serializable
 data class UserProfile(
@@ -23,8 +26,39 @@ data class UserProfile(
     val addresses: List<Address>
 )
 
+fun UserProfile.isComplete(): Boolean = isCompletePersonalProfile(
+    firstName = firstName,
+    lastName = lastName,
+    recipientName = addresses.firstOrNull()?.recipientName,
+    addressLine1 = addresses.firstOrNull()?.addressLine1,
+    city = addresses.firstOrNull()?.city,
+    stateOrProvince = addresses.firstOrNull()?.stateOrProvince,
+    postalCode = addresses.firstOrNull()?.postalCode,
+    countryCode = addresses.firstOrNull()?.countryCode
+)
+
+fun isCompletePersonalProfile(
+    firstName: String,
+    lastName: String,
+    recipientName: String?,
+    addressLine1: String?,
+    city: String?,
+    stateOrProvince: String?,
+    postalCode: String?,
+    countryCode: String?
+): Boolean = listOf(
+    firstName,
+    lastName,
+    recipientName,
+    addressLine1,
+    city,
+    stateOrProvince,
+    postalCode,
+    countryCode
+).all { !it.isNullOrBlank() }
+
 @Serializable
-data class ReadUserProfiles(val userIds: List<String>)
+data class ReadUserProfiles(val userIds: List<String>, val organizationId: String? = null)
 
 @Serializable
 data class ReadUserProfile(val userId: String)
@@ -49,7 +83,8 @@ data class UpdateUserProfile(
     val title: Title?,
     val phoneNumber: PhoneNumber?,
     val phoneNumber1: PhoneNumber?,
-    val addresses: List<UpdateAddress>
+    val addresses: List<UpdateAddress>,
+    val newAddress: CreateAddress? = null
 )
 
 @Serializable
@@ -67,4 +102,4 @@ data class UserProfileToImport(
 )
 
 @Serializable
-data class ImportUserProfiles(val profiles: List<UserProfileToImport>)
+data class ImportUserProfiles(val profiles: List<UserProfileToImport>, val organizationId: String? = null)

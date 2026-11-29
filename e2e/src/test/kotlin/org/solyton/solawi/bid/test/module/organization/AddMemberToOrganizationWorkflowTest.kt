@@ -18,6 +18,8 @@ import org.solyton.solawi.bid.workflow.organization.AddMemberToOrganizationInput
 import org.solyton.solawi.bid.workflow.organization.AddMemberToOrganizationWorkflow
 import org.solyton.solawi.bid.workflow.organization.CreateOrganizationInput
 import org.solyton.solawi.bid.workflow.organization.CreateOrganizationWorkflow
+import org.solyton.solawi.bid.workflow.user.CreateProfileInput
+import org.solyton.solawi.bid.workflow.user.CreateProfileWorkflow
 import org.solyton.solawi.bid.workflow.user.UserLoginInput
 import org.solyton.solawi.bid.workflow.user.UserLoginWorkflow
 
@@ -85,10 +87,11 @@ class AddMemberToOrganizationWorkflowTest {
         // 2. Perform actions as Provider: Create organization and add member
         withUser(providerUser on browser) {
             withFailureDiagnostics("$reportDirectory/user-actions") {
-                dismissStrayErrorDialogIfPresent(true, "$reportDirectory/user-actions/dismissed-errors")
+                dismissStrayErrorDialogIfPresent(true)
                 run(UserLoginWorkflow(this)) withInput UserLoginInput()
 
                 val organizationName = "e2e-add-member-org-$suffix"
+                run(CreateProfileWorkflow(this)) withInput CreateProfileInput(organizationName = organizationName)
                 run(CreateOrganizationWorkflow(this)) withInput CreateOrganizationInput(
                     organizationName = organizationName
                 )

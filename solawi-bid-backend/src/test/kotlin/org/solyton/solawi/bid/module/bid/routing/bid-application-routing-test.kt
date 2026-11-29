@@ -67,6 +67,7 @@ class BidApplicationRoutingTest {
             }
 
 
+            createCompletePersonalProfile(OWNER, data.accessToken, data.applicationsContextId)
             val application = data.applications.list.first { application -> application.name == "AUCTIONS" }
             val x = client.get("/setup/registered-app?app-id=${application.id}")
             println(x)
@@ -93,7 +94,7 @@ class BidApplicationRoutingTest {
             assertIs<org.evoleq.ktorx.result.Result.Success<ApiApplications>>(registerApplicationsResult)
             val registeredApplication = registerApplicationsResult.data.list.first { it.name == "AUCTIONS" }
 
-            val organizationId = UUID.randomUUID()
+            val organizationId = UUID.fromString(client.get("/setup/test-organization").bodyAsText())
             val registeredModuleIds = registeredApplication.modules.filter { it.lifecycleStage is LifecycleStage.Registered }.map { it.id }
             val applicationOrganizationRelationsResponse = client.post("applications/personal/connect-organization") {
                 header(HttpHeaders.ContentType, ContentType.Application.Json)

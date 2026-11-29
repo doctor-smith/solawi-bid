@@ -14,7 +14,6 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.and
-import org.jetbrains.exposed.sql.selectAll
 import org.solyton.solawi.bid.module.permission.PermissionException
 import org.solyton.solawi.bid.module.permission.data.api.ContextId
 import org.solyton.solawi.bid.module.permission.schema.*
@@ -70,6 +69,33 @@ fun <T> IsGrantedInDerivedContext(
 
 @MathDsl
 @Suppress("FunctionName")
+fun <T> IsGrantedInExactDerivedContext(
+    right: String,
+    deriveContextId: Transaction.(Contextual<T>) -> UUID
+): KlAction<Result<Contextual<T>>, Result<Contextual<T>>> =
+    IsGrantedInDerivedContext(right, deriveContextId = deriveContextId)
+
+@MathDsl
+@Suppress("FunctionName")
+fun <T> IsGrantedInAllDerivedContexts(
+    right: String,
+    deriveContextIds: Transaction.(Contextual<T>) -> Set<UUID>
+): KlAction<Result<Contextual<T>>, Result<Contextual<T>>> = KlAction { result ->
+    DbAction { database ->
+        result bindSuspend { contextual ->
+            resultTransaction(database) {
+                val grantedForAllTargets = deriveContextIds(contextual).all { contextId ->
+                    isGranted(contextual.userId, contextId, right)
+                }
+                if (!grantedForAllTargets) throw PermissionException.AccessDenied
+                contextual
+            }
+        } x database
+    }
+}
+
+@MathDsl
+@Suppress("FunctionName")
 fun <T> IsGranted(right: UUID): KlAction<Result<Contextual<T>>,Result<Contextual<T>>> = KlAction {
     result -> DbAction { database -> result bindSuspend  { data ->
         resultTransaction(database) {
@@ -106,35 +132,56 @@ fun <T> IsGrantedOneOf(
         } x database
     }
 }
+
+@MathDsl
+@Suppress("FunctionName")
+fun <T> IsGrantedOneOfInAllDerivedContexts(
+    rights: Set<String>,
+    deriveContextIds: Transaction.(Contextual<T>) -> Set<UUID>
+): KlAction<Result<Contextual<T>>, Result<Contextual<T>>> = KlAction { result ->
+    DbAction { database ->
+        result bindSuspend { contextual ->
+            resultTransaction(database) {
+                val grantedForAllTargets = deriveContextIds(contextual).all { contextId ->
+                    isGrantedOneOf(contextual.userId, contextId, rights.toList())
+                }
+                if (!grantedForAllTargets) throw PermissionException.AccessDenied
+                contextual
+            }
+        } x database
+    }
+}
 fun Transaction.isGranted(userId: UUID, context: String, right: String): Boolean {
 
     val contextEntity = ContextEntity.find { Contexts.name eq context }.firstOrNull()
         ?: throw PermissionException.NoSuchContext(context)
     val rightEntity = RightEntity.find{ Rights.name eq right }.firstOrNull()
         ?: throw PermissionException.NoSuchRight(right)
-    val roleIds = contextEntity.roles.filter { it.rights.contains(rightEntity) }.map { it.id }
-
-    return UserRoleContext.selectAll().where {
-        UserRoleContext.userId eq userId and
-        ( UserRoleContext.contextId eq contextEntity.id ) and
-        ( UserRoleContext.roleId inList roleIds )
-    }.toList().isNotEmpty()
+    return hasExactRight(userId, contextEntity.id.value, rightEntity.id.value)
 }
 
 fun Transaction.isGranted(userId: UUID, contextId: UUID, rightId: UUID): Boolean {
+    ContextEntity.findById(contextId) ?: throw PermissionException.NoSuchContext(contextId.toString())
+    return hasExactRight(userId, contextId, rightId)
+}
 
-    val context = ContextEntity.find { ContextsTable.id eq contextId }.firstOrNull()
-        ?: throw PermissionException.NoSuchContext(contextId.toString())
-    val roleIds = context.roles.filter { it.rights.any { r -> r.id.value == rightId }}.map { it.id }.distinct()
-
-    return !UserRoleContext.selectAll().where {
-        UserRoleContext.userId eq userId and
-        ( UserRoleContext.contextId eq contextId ) and
-        ( UserRoleContext.roleId inList roleIds  )
-    }
+private fun hasExactRight(userId: UUID, contextId: UUID, rightId: UUID): Boolean =
+    !UserRoleContext
+        .join(
+            RoleRightContexts,
+            JoinType.INNER,
+            onColumn = UserRoleContext.roleId,
+            otherColumn = RoleRightContexts.roleId
+        )
+        .select(UserRoleContext.userId)
+        .where {
+            (UserRoleContext.userId eq userId) and
+                (UserRoleContext.contextId eq RoleRightContexts.contextId) and
+                (RoleRightContexts.contextId eq contextId) and
+                (RoleRightContexts.rightId eq rightId)
+        }
         .limit(1)
         .empty()
-}
 
 fun Transaction.isGranted(userId: UUID, contextId: UUID, right: String): Boolean {
     val rightId = RightEntity.find { RightsTable.name eq right }.firstOrNull()?.id
@@ -169,6 +216,7 @@ fun Transaction.isGrantedOneOf(userId: UUID, contextId: UUID, rightIds: List<Str
         .select(UserRoleContext.userId)
         .adjustWhere {
             (UserRoleContext.userId eq userId) and
+            (UserRoleContext.contextId eq RoleRightContexts.contextId) and
             (RoleRightContexts.contextId eq contextId) and
             (Rights.name inList rightIds)
         }
@@ -192,6 +240,7 @@ fun Transaction.isGrantedOneOf(userId: UUID, contextIds: List<UUID>, rightIds: L
         .select(UserRoleContext.userId)
         .adjustWhere {
             (UserRoleContext.userId eq userId) and
+            (UserRoleContext.contextId eq RoleRightContexts.contextId) and
             (RoleRightContexts.contextId inList  contextIds) and
             (Rights.name inList rightIds)
         }

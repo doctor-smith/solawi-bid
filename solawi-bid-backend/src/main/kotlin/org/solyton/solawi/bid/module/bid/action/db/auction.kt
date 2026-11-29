@@ -28,7 +28,10 @@ import org.solyton.solawi.bid.module.bid.schema.*
 import org.solyton.solawi.bid.module.bid.schema.Auctions
 import org.solyton.solawi.bid.module.bid.service.addUserAsOwnerToContext
 import org.solyton.solawi.bid.module.bid.service.cloneDefaultAuctionContext
+import org.solyton.solawi.bid.module.permission.PermissionException
+import org.solyton.solawi.bid.module.permission.action.db.isGranted
 import org.solyton.solawi.bid.module.permission.exception.ContextException
+import org.solyton.solawi.bid.module.permission.repository.getUserRightContexts
 import org.solyton.solawi.bid.module.permission.schema.*
 import org.solyton.solawi.bid.module.user.exception.OrganizationException
 import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
@@ -41,9 +44,24 @@ val CreateAuction = KlAction<Result<Contextual<CreateAuction>>, Result<ApiAuctio
     auction: Result<Contextual<CreateAuction>> -> DbAction {
         database -> auction bindSuspend  { contextual -> resultTransaction(database) {
             val auctionContextId = UUID.fromString(contextual.data.contextId)
-            cloneDefaultAuctionContext(contextual.userId, auctionContextId)
-
-            addUserAsOwnerToContext(contextual.userId, auctionContextId)
+            val actorId = contextual.userId
+            val bookings = OrganizationApplicationContextEntity.find {
+                OrganizationApplicationContextsTable.contextId eq auctionContextId
+            }.limit(2).toList()
+            val mayCreateInTarget = isGranted(actorId, auctionContextId, "CREATE_AUCTION")
+            if (bookings.isEmpty()) {
+                if (!mayCreateInTarget && !isGranted(actorId, UUID.fromString(contextual.context), "CREATE_AUCTION")) {
+                    throw PermissionException.AccessDenied
+                }
+                cloneDefaultAuctionContext(actorId, auctionContextId)
+                addUserAsOwnerToContext(actorId, auctionContextId)
+            } else {
+                val booking = bookings.singleOrNull() ?: throw PermissionException.AccessDenied
+                val organization = OrganizationEntity.findById(booking.organizationId) ?: throw PermissionException.AccessDenied
+                if (booking.application.name != "AUCTIONS" || !mayCreateInTarget || organization.members.none { it.id.value == actorId }) {
+                    throw PermissionException.AccessDenied
+                }
+            }
 
             createAuction(
                 name = contextual.data.name,
@@ -117,12 +135,7 @@ fun Transaction.eventuallyConnectAuctionWithOrganization(
 @MathDsl
 val ReadAllAuctions = KlAction<Result<Contextual<GetAuctions>>, Result<ApiAuctions>> {
     result -> DbAction { database -> result bindSuspend {contextual ->  resultTransaction(database) {
-        val auctionRoleIds = RoleEntity.find { RolesTable.name inList listOf(
-            "BIDDER", "USER", "OWNER", "AUCTION_MANAGER", "AUCTION_TEAMMATE", "AUCTION_MODERATOR"
-        ) }.map { it.id.value }
-        val contextIds = UserRoleContext.selectAll().where {
-            UserRoleContext.userId eq contextual.userId and (UserRoleContext.roleId inList auctionRoleIds)
-        }.map { row -> row[UserRoleContext.contextId].value }
+        val contextIds = getUserRightContexts(contextual.userId, listOf("READ_AUCTION"))
 
         val auctions = readAuctions(contextIds).map {
             it.toApiType().copy(
@@ -208,8 +221,8 @@ val DeleteAuctions = KlAction<Result<Contextual<DeleteAuctions>>, Result<Context
 fun Transaction.deleteAuctions(auctionIds: List<UUID>) {
     // todo:dev validation: There could be accepted auctions in the list -> What to do?; First solu: filter
     val acceptedAuctionIds = AcceptedRoundEntity.find { AcceptedRoundsTable.auctionId inList auctionIds }
-        .toList().map { it.id.value }
-    val auctionsToDelete = auctionIds.filterNot{ it in acceptedAuctionIds }
+        .map { it.auction.id.value }.toSet()
+    val auctionsToDelete = auctionIds.filterNot { it in acceptedAuctionIds }
     OrganizationAuctions.deleteWhere { OrganizationAuctions.auctionId inList auctionsToDelete }
     Auctions.deleteWhere { Auctions.id inList auctionsToDelete }
 }

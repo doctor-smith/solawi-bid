@@ -2,6 +2,11 @@
   hosts: all
   become: true
   vars:
+    mysql_password: "{{ lookup('env', 'DEPLOY_MYSQL_PASSWORD') }}"
+    jwt_secret: "{{ lookup('env', 'DEPLOY_JWT_SECRET') }}"
+    application_owner_password: "{{ lookup('env', 'DEPLOY_APPLICATION_OWNER_PASSWORD') }}"
+    smtp_password: "{{ lookup('env', 'DEPLOY_SMTP_PASSWORD') }}"
+    ghcr_pat: "{{ lookup('env', 'DEPLOY_GHCR_PAT') }}"
     backup_system_db: true
     backend_replicas: >
       {% if environment_letter == 'P' %}2{% else %}1{% endif %}
@@ -13,11 +18,12 @@
     # GitHub Login
     # ---------------------------
     - name: Log in to GitHub Container Registry
+      no_log: true
       community.docker.docker_login:
         registry_url: ghcr.io
         username: "{{ ghcr_user }}"
         password: "{{ ghcr_pat }}"
-      when: ghcr_pat is defined and ghcr_user is defined
+      when: ghcr_pat | length > 0 and ghcr_user is defined and ghcr_user | length > 0
 
     # ---------------------------
     # Pre-deployment Backup
@@ -80,6 +86,7 @@
         name: "solawi-bid-{{ environment_letter }}"
 
     - name: Ensure solawi-bid-{{ environment_letter }} database container is running
+      no_log: true
       vars:
         database_cpu: >
           {% if environment_letter == 'P' %}2{% elif environment_letter == 'Q' %}1{% else %}0.5{% endif %}
@@ -175,6 +182,7 @@
     # Wait for MySQL healthy
     # ---------------------------
     - name: Wait for MySQL to be healthy
+      no_log: true
       community.docker.docker_container_info:
         name: "solawi-bid_database_{{ environment_letter }}"
       register: db_info
@@ -187,16 +195,19 @@
     # Backend Deployment
     # ---------------------------
     - name: Remove legacy unnumbered backend container
+      no_log: true
       community.docker.docker_container:
         name: "solawi-bid_backend_{{ environment_letter }}"
         state: absent
     - name: Remove old backend replicas
+      no_log: true
       community.docker.docker_container:
         name: "solawi-bid_backend_{{ environment_letter }}_{{ item }}"
         state: absent
       loop: "{{ range((backend_replicas | int) + 1, max_backend_replicas) | list }}"
 
     - name: Deploy Backend container for {{ environment_letter }}
+      no_log: true
       vars:
         backend_cpu: >
           {% if environment_letter == 'P' %}0.75{% elif environment_letter == 'Q' %}0.5{% else %}0.25{% endif %}
@@ -259,6 +270,7 @@
           - name: reverse-proxy
 
     - name: Wait for backend replicas to become healthy
+      no_log: true
       community.docker.docker_container_info:
         name: "solawi-bid_backend_{{ environment_letter }}_{{ item }}"
       register: backend_info

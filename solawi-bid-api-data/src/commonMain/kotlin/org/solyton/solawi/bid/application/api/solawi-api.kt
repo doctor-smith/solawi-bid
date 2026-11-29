@@ -261,6 +261,10 @@ val solawiApi by lazy {
                 key = GetUsers::class,
                 url = "users/all"
             )
+            get<ReadOrganizationUsers, Users>(
+                key = ReadOrganizationUsers::class,
+                url = "users/by-organization"
+            )
             patch<ChangePassword, User>(
                 key = ChangePassword::class,
                 url = "users/change-password"
@@ -521,7 +525,7 @@ val solawiApi by lazy {
                 key = UpdateSepaPayment::class,
                 url = "sepa/payments/update"
             )
-            patch<UpdateSepaPayments, SepaPayment>(
+            patch<UpdateSepaPayments, SepaPayments>(
                 key = UpdateSepaPayments::class,
                 url = "sepa/payments/update-many"
             )
@@ -573,7 +577,7 @@ val solawiApi by lazy {
                 key = UpdateSepaMandate::class,
                 url = "sepa/mandates/update"
             )
-            patch<AttachSepaMandateReferenceData, SepaCollection>(
+            patch<AttachSepaMandateReferenceData, SepaMandate>(
                 key = AttachSepaMandateReferenceData::class,
                 url = "sepa/mandates/attach-reference-data"
             )

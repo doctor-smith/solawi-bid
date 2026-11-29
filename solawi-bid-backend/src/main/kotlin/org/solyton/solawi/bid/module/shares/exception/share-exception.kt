@@ -23,6 +23,9 @@ sealed class ShareException(override val message: String): Exception(message) {
     data class CannotDeleteShareOffer(val id: String, val error: String) : ShareException(
         "Cannot delete ShareOffer $id; error = $error"
     )
+    data class CannotChangeFiscalYearOfSubscribedOffer(val id: String) : ShareException(
+        "Cannot change fiscal year of ShareOffer $id with subscriptions"
+    )
     data class CannotDeleteShareSubscription(val id: String, val error: String) : ShareException(
         "Cannot delete ShareSubscription $id; error = $error"
     )

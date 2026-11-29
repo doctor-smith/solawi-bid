@@ -1,7 +1,9 @@
 package org.solyton.solawi.bid.module.user.repository
 
 import org.jetbrains.exposed.sql.Transaction
+import org.jetbrains.exposed.sql.and
 import org.joda.time.DateTime
+import org.solyton.solawi.bid.module.permission.PermissionException
 import org.solyton.solawi.bid.module.user.data.api.userprofile.CreateUserProfile
 import org.solyton.solawi.bid.module.user.data.api.userprofile.UpdateUserProfile
 import org.solyton.solawi.bid.module.user.exception.UserManagementException
@@ -46,17 +48,26 @@ fun Transaction.updateUserProfile(
     data: UpdateUserProfile,
     modifierId: UUID
 ): UserProfileEntity {
-    val userProfile = validatedUserProfile(data.userProfileId.toUUID())
+    val userProfile = UserProfileEntity.find {
+        (UserProfilesTable.id eq data.userProfileId.toUUID()) and (UserProfilesTable.userId eq data.userId.toUUID())
+    }.firstOrNull() ?: throw PermissionException.AccessDenied
+
+    val addresses = data.addresses.map { UUID.fromString(it.id) to it }
+    val profileAddressIds = userProfile.addresses.map { it.id.value }.toSet()
+    if (addresses.any { (id, _) -> id !in profileAddressIds }) throw PermissionException.AccessDenied
+    if (data.newAddress != null && profileAddressIds.isNotEmpty()) throw PermissionException.AccessDenied
+
     val changes = booleanArrayOf(
         data.title?.value != userProfile.title,
         data.phoneNumber?.value != userProfile.phoneNumber,
         data.phoneNumber1?.value != userProfile.phoneNumber1,
         data.firstname.value != userProfile.firstName,
-        data.lastname.value != userProfile.lastName
+        data.lastname.value != userProfile.lastName,
+        data.newAddress != null
     )
 
-    data.addresses.forEach { address -> updateAddress(
-        UUID.fromString(address.id),
+    addresses.forEach { (addressId, address) -> updateAddress(
+        addressId,
         address.recipientName,
         address.organizationName,
         address.addressLine1,
@@ -67,6 +78,20 @@ fun Transaction.updateUserProfile(
         address.countryCode,
         modifierId
     )}
+
+    data.newAddress?.let { address ->
+        createAddress(
+            recipientName = address.recipientName,
+            organizationName = address.organizationName,
+            addressLine1 = address.addressLine1,
+            addressLine2 = address.addressLine2,
+            city = address.city,
+            stateOrProvince = address.stateOrProvince,
+            postalCode = address.postalCode,
+            countryCode = address.countryCode,
+            creator = modifierId
+        ).userProfile = userProfile
+    }
 
     return userProfile.apply {
         title = data.title?.value ?: title

@@ -65,6 +65,7 @@ fun Result.Failure.Exception.transform(): Pair<HttpStatusCode, Result.Failure.Me
             is ShareException.InvalidPricing -> HttpStatusCode.BadRequest
             is ShareException.DuplicateNameOfShareTypeAtProvider -> HttpStatusCode.Conflict
             is ShareException.CannotDeleteShareOffer -> HttpStatusCode.Conflict
+            is ShareException.CannotChangeFiscalYearOfSubscribedOffer -> HttpStatusCode.Conflict
             is ShareException.CannotDeleteShareSubscription -> HttpStatusCode.Conflict
             is ShareException.CannotDeleteShareType -> HttpStatusCode.Conflict
             is ShareException.CannotDeleteShareTypesOfProvider -> HttpStatusCode.Conflict
@@ -119,12 +120,15 @@ fun Result.Failure.Exception.transform(): Pair<HttpStatusCode, Result.Failure.Me
             is SepaException.CannotUpdateSepaMandate -> HttpStatusCode.BadRequest
             is SepaException.NoSuchSepaCollection -> HttpStatusCode.NotFound
             is SepaException.NoSuchSepaMandate -> HttpStatusCode.NotFound
+            is SepaException.Payment.EmptyBatch -> HttpStatusCode.BadRequest
             is SepaException.Payment.CannotCreate -> HttpStatusCode.BadRequest
             is SepaException.Payment.ChangeRequiresDateOfReport ->HttpStatusCode.BadRequest
             is SepaException.Payment.ChangesNotAllowed -> HttpStatusCode.BadRequest
             is SepaException.Payment.NoSuchPayment -> HttpStatusCode.NotFound
             is SepaException.Payment.StateTransitionForbidden -> HttpStatusCode.BadRequest
             is SepaException.Payment.NoSuchTemplate -> HttpStatusCode.NotFound
+            is SepaException.Message.EmptyBatch,
+            is SepaException.Message.NoCreatedPayments -> HttpStatusCode.BadRequest
             is SepaException.Message.Locked -> HttpStatusCode.BadRequest
             is SepaException.Message.NoSuchMessage -> HttpStatusCode.NotFound
             is SepaException.Message.InvalidStatusTransition -> HttpStatusCode.BadRequest
@@ -134,6 +138,7 @@ fun Result.Failure.Exception.transform(): Pair<HttpStatusCode, Result.Failure.Me
         is UserManagementException -> when(value as UserManagementException) {
             is UserManagementException.UserDoesNotExist -> HttpStatusCode.Unauthorized
             is UserManagementException.WrongCredentials -> HttpStatusCode.Unauthorized
+            is UserManagementException.PasswordPolicyViolation -> HttpStatusCode.BadRequest
             is UserManagementException.NoSuchUserProfile -> HttpStatusCode.NotFound
             is UserManagementException.UsersDoNotExist -> HttpStatusCode.NotFound
         }

@@ -11,7 +11,6 @@ import org.evoleq.compose.layout.Horizontal
 import org.evoleq.compose.routing.navigate
 import org.evoleq.compose.style.data.device.DeviceType
 import org.evoleq.device.data.mediaType
-import org.evoleq.iql.dsl.query
 import org.evoleq.kotlinx.date.now
 import org.evoleq.language.Lang
 import org.evoleq.language.subComp
@@ -19,7 +18,7 @@ import org.evoleq.language.texts
 import org.evoleq.math.*
 import org.evoleq.optics.lens.BiMap
 import org.evoleq.optics.lens.DeepSearch
-import org.evoleq.optics.lens.FilterBy
+import org.evoleq.math.Filter
 import org.evoleq.optics.lens.FirstBy
 import org.evoleq.optics.storage.*
 import org.evoleq.optics.transform.flatMap
@@ -113,12 +112,13 @@ import org.solyton.solawi.bid.module.style.page.verticalPageStyle
 import org.solyton.solawi.bid.module.style.wrap.Wrap
 import org.solyton.solawi.bid.module.user.action.organization.readOrganizations
 import org.solyton.solawi.bid.module.user.action.user.readUserProfiles
-import org.solyton.solawi.bid.module.user.action.user.userQuery
+import org.solyton.solawi.bid.module.user.action.user.readOrganizationUsers
 import org.solyton.solawi.bid.module.user.component.dropdown.dropdownStyles
 import org.solyton.solawi.bid.module.user.data.UserApplication
 import org.solyton.solawi.bid.module.user.data.managed.id
 import org.solyton.solawi.bid.module.user.data.managedUsers
 import org.solyton.solawi.bid.module.user.data.organization.members
+import org.solyton.solawi.bid.module.user.data.reader.isGranted
 import org.solyton.solawi.bid.module.user.data.profile.UserProfile
 import org.solyton.solawi.bid.module.user.data.user
 import org.solyton.solawi.bid.module.user.data.user.organizations
@@ -178,9 +178,6 @@ fun ShareManagementForOrganizationsPage(storage: Storage<Application>, providerI
             distributionManagementActions dispatch readDistributionPoints(providerId.value)
         }
         launch {
-           bankingApplicationActions dispatch readFiscalYears(providerId.value)
-        }
-        launch {
             bankingApplicationActions dispatch readBankAccounts(LegalEntityId(providerId.value))
         }
 
@@ -188,26 +185,6 @@ fun ShareManagementForOrganizationsPage(storage: Storage<Application>, providerI
             userActions dispatch readOrganizations()
 
         }
-        launch {
-            userActions dispatch userQuery(query("user") {
-                select("user")
-                where{
-                    any("organizations") {
-                        p("id") eq providerId.value
-                    }
-                }
-            })
-        }
-    }
-    if(organizationsStorage.read().isEmpty()) return
-    if(usersStorage.read().isEmpty()) return
-    LaunchedEffect(usersStorage.read()) {
-        launch {
-            userActions dispatch readUserProfiles(memberStorage.read().map { it.memberId })
-        }
-    }
-
-    LaunchedEffect(providerId) {
         launch {
             bankingApplicationActions dispatch readPersonalLegalEntity(
                 partyId = providerId.value,
@@ -220,6 +197,23 @@ fun ShareManagementForOrganizationsPage(storage: Storage<Application>, providerI
                     }
                 },
             )
+        }
+    }
+    val organizationLegalEntity = Read(legalEntityStorage) map {
+        it.legalEntityId.takeIf { id -> it.partyId.value == providerId.value && id.value != NIL_UUID }
+    }
+    LaunchedEffectOnSource(organizationLegalEntity) {
+        organizationLegalEntity.emit()?.let { bankingApplicationActions dispatch readFiscalYears(it.value) }
+    }
+    val organization = organizationsStorage.read().search { it.organizationId == providerId.value }
+    val mayReadMembers = organization?.let { (userStorage * isGranted("MANAGE_USERS", it.contextId)).read() } == true
+    LaunchedEffect(providerId, mayReadMembers) {
+        if (mayReadMembers) userActions dispatch readOrganizationUsers(providerId.value)
+    }
+    if (organization == null || usersStorage.read().isEmpty()) return
+    LaunchedEffect(usersStorage.read()) {
+        launch {
+            if (mayReadMembers) userActions dispatch readUserProfiles(memberStorage.read().map { it.memberId }, organizationId = providerId.value)
         }
     }
 
@@ -241,18 +235,20 @@ fun ShareManagementForOrganizationsPage(storage: Storage<Application>, providerI
                 )
             }
             launch {
-                bankingApplicationActions dispatch readPersonalSepaCollections(
-                    providerId,
-                    legalEntityId
-                )
+                bankingApplicationActions dispatch readSepaMessagesByLegalEntity(legalEntityId)
             }
             launch {
-                bankingApplicationActions dispatch readSepaMessagesByLegalEntity(LegalEntityId(providerId.value))
-            }
-            launch {
-                bankingApplicationActions dispatch readSepaMandatesByCreditorsLegalEntity(LegalEntityId(providerId.value))
+                bankingApplicationActions dispatch readSepaMandatesByCreditorsLegalEntity(legalEntityId)
             }
         }
+    }
+
+    LaunchedEffectOnSource(
+        Read(legalEntityStorage * legalEntityId),
+        Read(shareManagementStore * shareSubscriptions) map { subscriptions -> subscriptions.map { it.shareSubscriptionId } }
+    ) {
+        val id = (legalEntityStorage * legalEntityId).read()
+        if (id.value != NIL_UUID) bankingApplicationActions dispatch readPersonalSepaCollections(id)
     }
 
     val deviceType = shareManagementStore * deviceData * mediaType.get
@@ -483,13 +479,13 @@ fun ShareOfferManagement(
 
     // Banking stuff
     val bankingApplicationActions = bankingApplicationStorage * bankingApplicationActions
-    val debtorBankAccounts = bankingApplicationStorage * bankAccounts * FilterBy {
+    val debtorBankAccounts = bankingApplicationStorage * bankAccounts * Filter {
         it.bankAccountType == AccountType.DEBTOR ||
         it.userId != UserId(providerId.value)
     }
     val fiscalYears = bankingApplicationStorage * fiscalYears
     val creditorIdentifier = bankingApplicationStorage * creditorIdentifier
-    val creditorBankAccounts = bankingApplicationStorage * bankAccounts * FilterBy {
+    val creditorBankAccounts = bankingApplicationStorage * bankAccounts * Filter {
         it.bankAccountType == AccountType.CREDITOR ||
         it.userId == UserId(providerId.value)
     }
@@ -582,7 +578,7 @@ fun ShareOfferManagement(
 
                             fun getKeyOf(value: Boolean): String = booleansMap.filter { it.value == value }.keys.first()
                             val sepaCollections =
-                                sepaCollections * FilterBy { shareOffer.shareOfferId in it.referenceIds.map { ref -> ref.value } }
+                                sepaCollections * Filter { shareOffer.shareOfferId in it.referenceIds.map { ref -> ref.value } }
 
                             DataWrapper(cardListStyles.dataWrapper) {
                                 TextCell(shareOffer.fiscalYear.format()) { width(10.percent) }
@@ -642,7 +638,7 @@ fun ShareOfferManagement(
                                             bankingApplicationStorage,
                                             texts = dialogModalTexts("Attach Sepa Collection"),
                                             device = deviceType,
-                                            bankAccounts = Read(creditorBankAccounts),
+                                            bankAccounts = creditorBankAccounts,
                                             sepaCollection = sepaCollectionState,
                                             isOkButtonDisabled = {
                                                 with(sepaCollectionState) {
@@ -812,11 +808,11 @@ fun ShareSubscriptionManagement(
 
     // Banking stuff
     val bankingApplicationActions = bankingApplicationStorage * bankingApplicationActions
-    val debtorBankAccounts = bankingApplicationStorage * bankAccounts * FilterBy { it.bankAccountType == AccountType.DEBTOR }
+    val debtorBankAccounts = bankingApplicationStorage * bankAccounts * Filter { it.bankAccountType == AccountType.DEBTOR }
     val fiscalYears = bankingApplicationStorage * fiscalYears
     val currentFiscalYear = fiscalYears * FirstOrNull { now().date in it.start..it.end }
     val creditorIdentifier = bankingApplicationStorage * creditorIdentifier
-    val creditorBankAccounts = bankingApplicationStorage * bankAccounts * FilterBy { it.bankAccountType == AccountType.CREDITOR }
+    val creditorBankAccounts = bankingApplicationStorage * bankAccounts * Filter { it.bankAccountType == AccountType.CREDITOR }
     val sepaModule = bankingApplicationStorage * sepaModule
     val sepaCollections = sepaModule * sepaCollections
 
@@ -827,7 +823,7 @@ fun ShareSubscriptionManagement(
     val memberStorage = organizationStorage * members
     val usersStorage = userStorage * managedUsers
     val currentUserId = usersStorage * FirstBy { it.username == (userStorage * user * username).read() } * id
-    val membersAsUsers = usersStorage * FilterBy { it.username in (memberStorage.read().map { m -> m.username }) }
+    val membersAsUsers = usersStorage * Filter { user -> memberStorage.read().any { it.memberId == user.id } }
 
     Wrap(
         style = { cardStyle() },
@@ -972,7 +968,7 @@ fun ShareSubscriptionManagement(
                                 Read(distributionPoints),
                                 Read(shareOffers),
                                 providerId,
-                                Read(membersAsUsers),
+                                membersAsUsers,
                                 ChangedBy.PROVIDER,
                                 {
                                     newShareSubscriptionState?.userProfileId == null
@@ -1599,7 +1595,7 @@ fun ShareSubscriptionManagement(
                                             texts = transferOwnershipOfShareSubscriptionModalTexts.emit(),
                                             device = deviceType,
                                             providerId = providerId,
-                                            users = Read(membersAsUsers),
+                                            users = membersAsUsers,
                                             changesDoneBy = ChangedBy.PROVIDER,
                                             shareSubscription = subscription,
                                             isOkButtonDisabled = {
@@ -1624,7 +1620,7 @@ fun ShareSubscriptionManagement(
 
 
                                     val associatedCollections = shareSubscriptionToCollectionsMap.emit()[ShareSubscriptionId(subscription.shareSubscriptionId)]
-                                    val availableCollections = Read(sepaCollections * FilterBy { subscription.shareOfferId in it.referenceIds.map { ref -> ref.value } }) * Emit
+                                    val availableCollections = (sepaCollections * Filter { subscription.shareOfferId in it.referenceIds.map { ref -> ref.value } }) * Emit
 
                                     val collections = associatedCollections ?: availableCollections
 
@@ -1757,7 +1753,7 @@ fun ShareSubscriptionManagement(
                                             Read(distributionPoints),
                                             Read(shareOffers),
                                             providerId,
-                                            Read(membersAsUsers),
+                                            membersAsUsers,
                                             ChangedBy.PROVIDER,
                                             { false },
                                             subscription,

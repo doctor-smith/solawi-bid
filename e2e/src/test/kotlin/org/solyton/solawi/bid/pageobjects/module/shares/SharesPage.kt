@@ -396,6 +396,7 @@ class SharesPage(private val page: Page) {
     fun createShareType(name: String, key: String, description: String): ShareType {
         with(ShareTypeManagement()) {
             open()
+            PlaywrightAssertions.assertThat(trigger()).hasAttribute("opened", "true")
         }
 
         val modal = UpsertShareTypeModal()

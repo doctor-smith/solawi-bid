@@ -26,6 +26,7 @@ dependencies {
     testImplementation(project(":solawi-bid-backend"))
 
     // datetime
+    testImplementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.kotlinx.datetime)
 
     // Serialization
@@ -171,6 +172,7 @@ tasks.withType<Test>().configureEach {
         "TEST_USER",
         "TEST_USER_PASSWORD",
         "E2E_BASE_URL",
+        "E2E_BACKEND_URL",
         "E2E_RESET_DB",
         "PARALLEL_TESTS",
         "NUMBER_OF_WORKERS",

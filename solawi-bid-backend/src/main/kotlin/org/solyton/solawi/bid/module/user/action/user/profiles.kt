@@ -8,14 +8,19 @@ import org.evoleq.ktorx.result.Result
 import org.evoleq.ktorx.result.bindSuspend
 import org.evoleq.math.MathDsl
 import org.evoleq.math.x
-import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.Transaction
+import org.solyton.solawi.bid.module.application.action.isPlatformOwner
+import org.solyton.solawi.bid.module.permission.PermissionException
+import org.solyton.solawi.bid.module.permission.action.db.isGranted
 import org.jetbrains.exposed.sql.selectAll
 import org.solyton.solawi.bid.module.user.data.api.CreateUser
+import org.solyton.solawi.bid.module.user.data.api.UserStatus as ApiUserStatus
 import org.solyton.solawi.bid.module.user.data.api.userprofile.*
 import org.solyton.solawi.bid.module.user.data.toApiType
 import org.solyton.solawi.bid.module.user.repository.createUserProfile
 import org.solyton.solawi.bid.module.user.repository.updateUserProfile
 import org.solyton.solawi.bid.module.user.schema.AddressEntity
+import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
 import org.solyton.solawi.bid.module.user.schema.UserEntity
 import org.solyton.solawi.bid.module.user.schema.UserProfileEntity
 import org.solyton.solawi.bid.module.user.schema.UserProfilesTable
@@ -45,15 +50,16 @@ fun ImportProfiles(): KlAction<Result<Contextual<ImportUserProfiles>>, Result<Us
         val userProfileMap = data.profiles.associateBy { it.username }
 
         val usernames = data.profiles.map { it.username }
+        requireProfileImportAccess(contextual, usernames)
         val existingUserProfiles = (UsersTable innerJoin UserProfilesTable).selectAll().where{
-            UserProfilesTable.userId eq userId and (UsersTable.username inList usernames )
+            UsersTable.username inList usernames
         }.toList()
         val userProfilesToCreate = usernames.filter { it !in existingUserProfiles.map { userProfile -> userProfile[UsersTable.username]} }
         val existingUsers = UserEntity.find { UsersTable.username inList userProfilesToCreate }.toList()
-        val usersToCreate = usernames.filter { it !in existingUsers.map { user -> user.username} }
+        val usersToCreate = userProfilesToCreate.filter { it !in existingUsers.map { user -> user.username} }
 
         val recentlyAddedUserAccounts = usersToCreate.map {
-            createUserEntity(CreateUser(it, "NOT_SET"), userId)
+            createUserEntity(CreateUser(it, null, ApiUserStatus.PENDING), userId)
         }
         val userProfiles: List<UserProfileEntity> = listOf(existingUsers, recentlyAddedUserAccounts).flatten().distinctBy { it.username }.map { user ->
             val userProfileData = userProfileMap[user.username]!!
@@ -93,13 +99,49 @@ fun ImportProfiles(): KlAction<Result<Contextual<ImportUserProfiles>>, Result<Us
 @Suppress("FunctionName")
 fun ReadUserProfiles(): KlAction<Result<Contextual<ReadUserProfiles>>, Result<UserProfiles>> = KlAction{ result ->
     DbAction { database -> result bindSuspend {contextual -> resultTransaction(database) {
-        // val userId = contextual.userId
-        val data = contextual.data
-        val userIds = data.userIds.map { UUID.fromString(it) }
+        val userIds = contextual.data.userIds.map(UUID::fromString)
+        requireProfileReadAccess(contextual, userIds)
 
         val userProfileList = UserProfileEntity.find { UserProfilesTable.userId inList userIds }.toList().map { it.toApiType(this)  }
-        UserProfiles(userProfileList)
+        val isPersonalProfileRead = contextual.data.organizationId == null && userIds == listOf(contextual.userId)
+        UserProfiles(
+            all = userProfileList,
+            personalProfileRequired = !isPersonalProfileRead || !isPlatformOwner(contextual.userId)
+        )
     } } x database }
+}
+
+private fun Transaction.requireProfileReadAccess(request: Contextual<ReadUserProfiles>, userIds: List<UUID>) {
+    val organizationId = request.data.organizationId
+    if (organizationId == null && userIds.isNotEmpty() && userIds.all { it == request.userId }) return
+
+    if (organizationId == null) {
+        if (!isGranted(request.userId, UUID.fromString(request.context), "MANAGE_USERS")) throw PermissionException.AccessDenied
+        return
+    }
+    val organization = requireManagedOrganization(request.userId, organizationId)
+    val members = organization.members.map { it.id.value }.toSet()
+    if (!members.containsAll(userIds)) throw PermissionException.AccessDenied
+}
+
+private fun Transaction.requireProfileImportAccess(request: Contextual<ImportUserProfiles>, usernames: List<String>) {
+    val organizationId = request.data.organizationId
+    if (organizationId == null) {
+        if (!isGranted(request.userId, UUID.fromString(request.context), "MANAGE_USERS")) throw PermissionException.AccessDenied
+        return
+    }
+    val organization = requireManagedOrganization(request.userId, organizationId)
+    val members = organization.members.map { it.username }.toSet()
+    if (!members.containsAll(usernames)) throw PermissionException.AccessDenied
+}
+
+internal fun Transaction.requireManagedOrganization(actorId: UUID, organizationId: String): OrganizationEntity {
+    val id = runCatching { UUID.fromString(organizationId) }.getOrNull() ?: throw PermissionException.AccessDenied
+    val organization = OrganizationEntity.findById(id) ?: throw PermissionException.AccessDenied
+    if (organization.members.none { it.id.value == actorId } || !isGranted(actorId, organization.context.id.value, "MANAGE_USERS")) {
+        throw PermissionException.AccessDenied
+    }
+    return organization
 }
 
 @MathDsl

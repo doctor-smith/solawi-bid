@@ -33,7 +33,7 @@ class UserModuleRegistryTest {
 
         Assertions.assertTrue(user.fields.containsKey("username"))
 
-        Assertions.assertTrue(user.fields.containsKey("password"))
+        Assertions.assertFalse(user.fields.containsKey("password"))
 
         val profiles =
             user.relations["userProfiles"]

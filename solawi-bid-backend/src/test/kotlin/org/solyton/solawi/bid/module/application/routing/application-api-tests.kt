@@ -23,7 +23,8 @@ import org.solyton.solawi.bid.module.application.getRootContextByName
 import org.solyton.solawi.bid.module.application.login
 import org.solyton.solawi.bid.module.authentication.data.api.LoggedIn
 import org.solyton.solawi.bid.module.bid.routing.util.getApplications
-import org.solyton.solawi.bid.module.testFramework.*
+import org.solyton.solawi.bid.module.testFramework.createCompletePersonalProfile
+import org.solyton.solawi.bid.module.testFramework.getTestToken
 import org.solyton.solawi.bid.module.user.data.api.ApiUsers
 import java.io.File
 import java.util.*
@@ -530,6 +531,63 @@ class ApplicationApiTests {
 
 
     @Api@Test
+    fun registrationRequiresCompletePersonalProfile() = runBlocking {
+        class Data(
+            val contextId: String,
+            val accessToken: String,
+            val applications: ApiApplications
+        )
+
+        testApplication() {
+            val data = setupData {
+                environment {
+                    val configFile = File("src/test/resources/application.module.api.test.conf")
+                    config = HoconApplicationConfig(ConfigFactory.parseFile(configFile))
+                }
+
+                val accessToken = client.getTestToken(USERNAME)
+                val applicationContextId = getRootContextByName("APPLICATION", accessToken).id
+                val applicationsResponse = client.get("applications/all") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json)
+                    header(HttpHeaders.Authorization, "Bearer $accessToken")
+                    header(Header.CONTEXT, applicationContextId)
+                }
+                val applicationsResult = Json.decodeFromString(
+                    ResultSerializer,
+                    applicationsResponse.bodyAsText()
+                )
+                assertIs<Result.Success<ApiApplications>>(applicationsResult)
+
+                Data(applicationContextId, accessToken, applicationsResult.data)
+            }
+
+            val application = data.applications.list.first { it.name == "AUCTIONS" }
+            val response = client.patch("applications/personal/register") {
+                header(HttpHeaders.ContentType, ContentType.Application.Json)
+                header(HttpHeaders.Authorization, "Bearer ${data.accessToken}")
+                header(Header.CONTEXT, data.contextId)
+                setBody(
+                    Json.encodeToString(
+                        serializer = RegisterForApplications.serializer(),
+                        value = RegisterForApplications(listOf(application.id))
+                    )
+                )
+            }
+
+            assertEquals(HttpStatusCode.Forbidden, response.status)
+
+            createCompletePersonalProfile(USERNAME, data.accessToken, data.contextId)
+            val allowedResponse = client.patch("applications/personal/register") {
+                header(HttpHeaders.ContentType, ContentType.Application.Json)
+                header(HttpHeaders.Authorization, "Bearer ${data.accessToken}")
+                header(Header.CONTEXT, data.contextId)
+                setBody(Json.encodeToString(RegisterForApplications.serializer(), RegisterForApplications(listOf(application.id))))
+            }
+            assertEquals(HttpStatusCode.OK, allowedResponse.status)
+        }
+    }
+
+    @Api@Test
     fun registerForApplications() = runBlocking {
         class Data(
             val contextId: String,
@@ -549,6 +607,7 @@ class ApplicationApiTests {
                 val accessToken = client.getTestToken(USERNAME)
 
                 val applicationContextId = getRootContextByName("APPLICATION", accessToken).id
+                createCompletePersonalProfile(USERNAME, accessToken, applicationContextId)
 
                 val applicationsResponse = client.get("applications/all") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json)
@@ -631,6 +690,7 @@ class ApplicationApiTests {
                 val accessToken = client.getTestToken(USERNAME)
 
                 val applicationContextId = getRootContextByName("APPLICATION", accessToken).id
+                createCompletePersonalProfile(USERNAME, accessToken, applicationContextId)
 
                 val applicationsResult = client.getApplications(
                     accessToken,
@@ -670,7 +730,9 @@ class ApplicationApiTests {
             assertIs<Result.Success<ApiApplications>>(registerApplicationsResult)
             val registeredApplication = registerApplicationsResult.data.list.first { it.name == "AUCTIONS" }
 
-            val organizationId = UUID.randomUUID()
+            val organizationId = UUID.fromString(
+                client.get("/setup/organization?name=APPLICATION_API_ORGANIZATION&owner=$USERNAME").bodyAsText()
+            )
             val registeredModuleIds = registeredApplication.modules.filter { it.lifecycleStage is LifecycleStage.Registered }.map { it.id }
             val applicationOrganizationRelationsResponse = client.post("applications/personal/connect-organization") {
                 header(HttpHeaders.ContentType, ContentType.Application.Json)
@@ -738,6 +800,7 @@ class ApplicationApiTests {
                 val accessToken = result.data.accessToken
 
                 val applicationContextId = getRootContextByName("APPLICATION", accessToken).id
+                createCompletePersonalProfile(USERNAME, accessToken, applicationContextId)
 
                 val applicationsResponse = client.get("applications/all") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json)
@@ -833,6 +896,7 @@ class ApplicationApiTests {
                 val accessToken = result.data.accessToken
 
                 val applicationContextId = getRootContextByName("APPLICATION", accessToken).id
+                createCompletePersonalProfile(USERNAME, accessToken, applicationContextId)
 
                 val applicationsResponse = client.get("applications/all") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json)
@@ -957,6 +1021,7 @@ class ApplicationApiTests {
                 val accessToken = result.data.accessToken
 
                 val applicationContextId = getRootContextByName("APPLICATION", accessToken).id
+                createCompletePersonalProfile(USERNAME, accessToken, applicationContextId)
 
                 val applicationsResponse = client.get("applications/all") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json)
