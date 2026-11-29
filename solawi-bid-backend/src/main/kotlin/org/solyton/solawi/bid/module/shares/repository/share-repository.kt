@@ -7,6 +7,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
+import org.jetbrains.exposed.sql.selectAll
 import org.solyton.solawi.bid.module.auditable.markModifiedBy
 import org.solyton.solawi.bid.module.banking.repository.updateSepaPaymentTemplate
 import org.solyton.solawi.bid.module.banking.repository.validatedFiscalYear
@@ -154,12 +155,19 @@ fun Transaction.updateShareOffer(
     ahcAuthorizationRequired: Boolean,
     modifier: UUID
 ): ShareOfferEntity {
+    val lockedFiscalYear = lockShareOfferFiscalYear(shareOfferId)
     val shareOffer = validatedShareOffer(shareOfferId)
     val shareTypeChanged = shareOffer.shareType.id.value != shareTypeId
-    val fiscalYearChanged = shareOffer.fiscalYear.id.value != fiscalYearId
+    val fiscalYearChanged = lockedFiscalYear != fiscalYearId
     val priceChanged = shareOffer.price != price
     val pricingTypeChanged = shareOffer.pricingType != pricingType
     val ahcAuthorizationRequiredChanged = shareOffer.ahcAuthorizationRequired != ahcAuthorizationRequired
+
+    if (fiscalYearChanged && !ShareSubscriptionsTable.selectAll().where {
+        ShareSubscriptionsTable.shareOfferId eq shareOfferId
+    }.empty()) {
+        throw ShareException.CannotChangeFiscalYearOfSubscribedOffer(shareOfferId.toString())
+    }
 
     if(shareTypeChanged) {
         val newShareType = validatedShareType(shareTypeId)
@@ -245,6 +253,10 @@ fun Transaction.createShareSubscription(
     ahcAuthorized: Boolean?,
     creator: UUID
 ): ShareSubscriptionEntity {
+    val lockedFiscalYear = lockShareOfferFiscalYear(shareOfferId)
+    if (lockedFiscalYear != fiscalYearId) {
+        throw ShareException.FiscalYearMismatch(fiscalYearId.toString(), shareOfferId.toString())
+    }
     val shareOffer = validatedShareOffer(shareOfferId)
     val fiscalYear = validatedFiscalYear(fiscalYearId)
     validateSubscription(shareOffer, fiscalYear)
@@ -502,6 +514,11 @@ fun Transaction.validatedShareType(shareTypeId: UUID): ShareTypeEntity =
 
 fun Transaction.validatedShareOffer(shareOfferId: UUID): ShareOfferEntity =
     ShareOfferEntity.findById(shareOfferId)?: throw ShareException.NoSuchShareOffer(shareOfferId.toString())
+
+fun Transaction.lockShareOfferFiscalYear(shareOfferId: UUID): UUID =
+    ShareOffersTable.selectAll().where { ShareOffersTable.id eq shareOfferId }.forUpdate().firstOrNull()
+        ?.get(ShareOffersTable.fiscalYearId)?.value
+        ?: throw ShareException.NoSuchShareOffer(shareOfferId.toString())
 
 fun Transaction.validatedUserProfile(userProfileId: UUID): UserProfileEntity =
     UserProfileEntity.findById(userProfileId)?: throw UserManagementException.NoSuchUserProfile(userProfileId.toString())

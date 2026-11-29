@@ -136,6 +136,14 @@ tasks.register<Test>("dbFunctionalTest"  ) {
 //    finalizedBy(tasks.jacocoTestReport)
 }
 
+tasks.register<Test>("mysqlConcurrencyTest") {
+    description = "Run concurrency tests against an explicitly configured isolated MySQL database"
+    group = "verification"
+    useJUnitPlatform {
+        includeTags("mysqlConcurrency")
+    }
+}
+
 tasks.register<Test>("apiTest") {
     description = "Run all api tests"
     group = "verification"
@@ -204,7 +212,8 @@ tasks.register<Test>("testFrameworkTest") {
 
 tasks.withType<Test>().configureEach {
     // Wenn CI-Property gesetzt ist, ignoriere Failures
-    ignoreFailures = project.findProperty("ignoreFailuresInTests")?.toString()?.toBoolean() ?: false
+    ignoreFailures = name != "mysqlConcurrencyTest" &&
+        (project.findProperty("ignoreFailuresInTests")?.toString()?.toBoolean() ?: false)
 }
 
 tasks.register<Test>("beTests") {
