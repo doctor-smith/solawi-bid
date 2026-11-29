@@ -48,7 +48,7 @@ jobs:
 
       - name: Checkout Code
         if: ${{ github.event_name != 'workflow_call' || inputs.runNecessary }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Read Playwright version
         id: playwright-version
         shell: bash
