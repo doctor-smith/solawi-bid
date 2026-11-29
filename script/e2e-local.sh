@@ -18,6 +18,7 @@ BACKEND_SERVICE="solawi-bid_backend"
 # regular development environment (and from CI, which still uses 8080) so both can
 # run side by side without conflicts, without having to touch CI at all.
 E2E_BASE_URL="http://localhost:18080"
+export E2E_LOCAL_DIAGNOSTICS=true
 # Base image Dockerfile-Frontend builds FROM. It's built/pushed by the
 # "Build Gradle Base Image For Frontend" GitHub workflow, but is private on
 # GHCR, so pulling it locally needs credentials most developers don't have,

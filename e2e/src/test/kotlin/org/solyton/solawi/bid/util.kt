@@ -1,9 +1,5 @@
 package org.solyton.solawi.bid
-import com.microsoft.playwright.Locator
-import com.microsoft.playwright.Page
-import com.microsoft.playwright.PlaywrightException
-import com.microsoft.playwright.Response
-import com.microsoft.playwright.TimeoutError
+import com.microsoft.playwright.*
 import com.microsoft.playwright.assertions.LocatorAssertions
 import com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat
 import com.microsoft.playwright.options.WaitForSelectorState
@@ -17,8 +13,12 @@ import org.evoleq.language.Locale
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.solyton.solawi.bid.TestConfig.SCREENSHOT_ROOT_DIR
 import org.solyton.solawi.bid.application.pipeline.installSerializers
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.function.Consumer
 import kotlin.reflect.KClass
@@ -154,34 +154,91 @@ fun Page.navigateToOrganizationApplicationPage(listSegment: String, organization
     dismissStrayErrorDialogIfPresent()
 }
 
-/** Record response statuses without capturing browser data that can contain credentials. */
+private val diagnosticRoutes = setOf(
+    "/auction/all",
+    "/auction/create",
+    "/banking/bank-accounts/all",
+    "/banking/fiscal-years/all",
+    "/banking/legal-entities/personal",
+    "/distribution-points/all",
+    "/organizations/all",
+    "/users/by-organization",
+    "/users/profiles/read-by-ids",
+    "/users/query"
+)
+
+private val browserErrorTypes = listOf(
+    "IllegalArgumentException",
+    "IllegalStateException",
+    "NoSuchElementException",
+    "IndexOutOfBoundsException",
+    "ReferenceError",
+    "TypeError"
+)
+
+/** Record response statuses and static route labels. Browser data can contain credentials. */
 fun <T> Page.withFailureDiagnostics(testCase: String? = null, block: () -> T): T {
     val networkLog = StringBuilder()
+    val browserErrors = mutableListOf<String>()
+    val errorListener = Consumer<String> { error ->
+        browserErrors += browserErrorTypes.firstOrNull { it in error } ?: "Unclassified error"
+    }
     val listener = Consumer<Response> { response ->
         if (response.status() >= 400) {
-            networkLog.appendLine("HTTP ${response.status()}")
+            val path = runCatching { URI(response.url()).path }.getOrNull()
+            val label = diagnosticRoutes.firstOrNull { route -> path?.endsWith(route) == true }
+            networkLog.appendLine("HTTP ${response.status()}${label?.let { " " + it }.orEmpty()}")
         }
     }
     onResponse(listener)
+    onPageError(errorListener)
     try {
         return block()
     } catch (failure: Throwable) {
         if (failure is CancellationException) throw failure
         try {
-            val dir = Paths.get(SCREENSHOT_ROOT_DIR, testCase.orEmpty())
+            val dir = Paths.get(SCREENSHOT_ROOT_DIR, testCase.orEmpty(), "run-${UUID.randomUUID()}")
             Files.createDirectories(dir)
             Files.writeString(dir.resolve("failure-network.log"), networkLog.toString())
+            Files.writeString(dir.resolve("failure-browser-errors.log"), browserErrors.joinToString("\n"))
+            val shareType = getByDataId("shares.page.share-type")
+            val toggle = shareType.getByDataId("shares.page.share-type.chevron")
+            val create = shareType.getByDataId("shares.page.share-type.create-button")
+            val toggleCount = toggle.count()
+            val opened = toggleCount == 1 && toggle.getAttribute("opened", Locator.GetAttributeOptions().setTimeout(500.0)) == "true"
+            val profileCreate = getByDataId("private-data.page.profile.create").count()
+            val profileEdit = getByDataId("private-data.page.profile.edit").count()
+            val profileToggle = getByDataId("private-data.page.profile.chevron")
+            val profileOpened = if (profileToggle.count() == 1) profileToggle.getAttribute("opened") else null
+            Files.writeString(dir.resolve("failure-ui.log"), "Share Types: ${shareType.count()}, toggles: $toggleCount, opened: $opened, create: ${create.count()}\nProfile: opened=$profileOpened, create=$profileCreate, edit=$profileEdit\n")
         } catch (_: Exception) {
             // Diagnostics must preserve the original test failure.
         }
         throw failure
     } finally {
         offResponse(listener)
+        offPageError(errorListener)
     }
 }
 
 fun <T> TestUserContext.withFailureDiagnostics(testCase: String? = null, block: () -> T): T =
     page.withFailureDiagnostics(testCase, block)
+
+fun recordLocalTestUser(testCase: String, user: StdTestUser) {
+    if (System.getenv("E2E_LOCAL_DIAGNOSTICS") != "true" || System.getenv("CI") != null || TestConfig.BASE_URL != "http://localhost:18080") return
+
+    val parts = testCase.split('/').filter { it.isNotBlank() }
+    require(parts.isNotEmpty() && parts.all { it.matches(Regex("[A-Za-z0-9._-]+")) && it != "." && it != ".." })
+    val privateDirectory = Paths.get("build", "private-e2e-runs").resolve(parts.joinToString("/"))
+    val directoryPermissions = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+    val filePermissions = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+    Files.createDirectories(privateDirectory, directoryPermissions)
+    val runDirectory = Files.createTempDirectory(privateDirectory, "run-", directoryPermissions)
+    val file = runDirectory.resolve("user.log")
+    Files.createFile(file, filePermissions)
+    Files.writeString(file, "username: ${user.username.value}\npassword: ${user.password.value}\n", StandardOpenOption.WRITE)
+    println("Local test user credentials: $file")
+}
 
 fun Page.waitForApi(
     api: Api,
