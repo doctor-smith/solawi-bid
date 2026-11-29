@@ -16,7 +16,6 @@ import org.solyton.solawi.bid.module.bid.data.api.*
 import org.solyton.solawi.bid.module.permission.action.db.IsGranted
 import org.solyton.solawi.bid.module.permission.action.db.IsGrantedInAllDerivedContexts
 import org.solyton.solawi.bid.module.permission.action.db.IsGrantedInDerivedContext
-import org.solyton.solawi.bid.module.permission.action.db.IsGrantedInSpecialContext
 import org.solyton.solawi.bid.module.user.exception.OrganizationException
 import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
 import java.util.UUID
@@ -32,7 +31,6 @@ fun <BidEnv> Routing.auction(
         route("auction"){
             post("create") {
                 ReceiveContextual<CreateAuction>() *
-                        IsGrantedInSpecialContext("CREATE_AUCTION") *
                         CreateAuction *
                         Respond<Auction>{ transform() } runOn
                         Base(call, environment)
@@ -70,7 +68,6 @@ fun <BidEnv> Routing.auction(
             }
             get("all"){
                 (ReceiveContextual(GetAuctions) *
-                        IsGranted("READ_AUCTION") *
                         ReadAllAuctions *
                         Respond<Auctions>{ transform() }
                         ) runOn Base(call, environment)
