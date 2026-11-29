@@ -22,6 +22,8 @@ import org.solyton.solawi.bid.module.application.repository.createModule
 import org.solyton.solawi.bid.module.application.schema.*
 import org.solyton.solawi.bid.module.authentication.environment.JWT
 import org.solyton.solawi.bid.module.permission.action.db.isGranted
+import org.solyton.solawi.bid.module.application.action.isPersonalProfileRequirementSatisfied
+import org.solyton.solawi.bid.module.application.action.isPlatformOwner
 import org.solyton.solawi.bid.module.permission.repository.createChild
 import org.solyton.solawi.bid.module.permission.repository.createRootContext
 import org.solyton.solawi.bid.module.permission.repository.createRight
@@ -32,6 +34,8 @@ import org.solyton.solawi.bid.module.permission.repository.path
 import org.solyton.solawi.bid.module.permission.schema.*
 import org.solyton.solawi.bid.module.user.schema.UserEntity
 import org.solyton.solawi.bid.module.user.schema.UserStatus
+import org.solyton.solawi.bid.module.user.schema.AddressesTable
+import org.solyton.solawi.bid.module.user.schema.UserProfilesTable
 import org.solyton.solawi.bid.module.user.schema.Users
 import org.solyton.solawi.bid.module.user.schema.UsersTable
 import java.util.UUID
@@ -53,7 +57,7 @@ class PlatformOwnerBootstrapTests {
     private fun setup(database: Database) = transaction(database) {
         SchemaUtils.create(
             ContextsTable, RolesTable, RightsTable, RoleRightContexts, UserRoleContext,
-            Users, LifecycleStagesTable, ApplicationsTable, ModulesTable,
+            Users, UserProfilesTable, AddressesTable, LifecycleStagesTable, ApplicationsTable, ModulesTable,
             UserApplicationsTable, UserModulesTable
         )
         val root = createRootContext("APPLICATION")
@@ -191,6 +195,43 @@ class PlatformOwnerBootstrapTests {
             val modules = UserModuleEntity.find { UserModulesTable.userId eq owner.id.value }.toList()
             assertEquals(4, modules.size)
             assertTrue(modules.all { it.lifecycleStage.name == "ACTIVE" })
+        }
+    }
+
+    @DbFunctional @Test
+    fun profileRequirementExemptsOnlyTheApplicationRootOwner() {
+        val (db, url) = db()
+        setup(db)
+        val env = configuredEnvironment(url, "profile-exempt-platform-owner@solyton.test")
+        env.injectUsers(db)
+
+        val tenantOwnerId = transaction(db) {
+            val tenantOwner = UserEntity.new {
+                username = "profile-tenant-owner@solyton.test"
+                password = "test-password-hash"
+                status = UserStatus.ACTIVE
+                createdBy = UUID_ZERO
+            }
+            val tenantContext = ContextEntity.find {
+                ContextsTable.name eq "CUSTOMER_ORGANIZATION"
+            }.single()
+            val ownerRole = RoleEntity.find { RolesTable.name eq "OWNER" }.single()
+            UserRoleContext.insert {
+                it[userId] = tenantOwner.id.value
+                it[roleId] = ownerRole.id
+                it[contextId] = tenantContext.id
+            }
+            tenantOwner.id.value
+        }
+
+        transaction(db) {
+            val platformOwner = UserEntity.find {
+                UsersTable.username eq env.applicationOwner.username
+            }.single()
+            assertTrue(isPlatformOwner(platformOwner.id.value))
+            assertTrue(isPersonalProfileRequirementSatisfied(platformOwner.id.value))
+            assertFalse(isPlatformOwner(tenantOwnerId))
+            assertFalse(isPersonalProfileRequirementSatisfied(tenantOwnerId))
         }
     }
 

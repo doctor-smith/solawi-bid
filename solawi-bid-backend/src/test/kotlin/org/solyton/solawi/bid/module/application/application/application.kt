@@ -40,6 +40,7 @@ import org.solyton.solawi.bid.module.testFramework.testContexts
 import org.solyton.solawi.bid.module.user.data.api.ApiUser
 import org.solyton.solawi.bid.module.user.data.api.ApiUsers
 import org.solyton.solawi.bid.module.user.data.toApiType
+import org.solyton.solawi.bid.module.user.routing.user
 import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
 import org.solyton.solawi.bid.module.user.schema.UserEntity
 import org.solyton.solawi.bid.module.user.schema.UserOrganization
@@ -63,6 +64,7 @@ fun Application.applicationTest() {
         application(environment) {
             authenticate("auth-jwt"){ it() }
         }
+        user(environment) { authenticate("auth-jwt") { it() } }
         distributionPoints(environment) { authenticate("auth-jwt") { it() } }
         shares(environment) { authenticate("auth-jwt") { it() } }
         banking(environment) { authenticate("auth-jwt") { it() } }

@@ -9,6 +9,7 @@ import org.evoleq.ktorx.result.bindSuspend
 import org.evoleq.math.MathDsl
 import org.evoleq.math.x
 import org.jetbrains.exposed.sql.Transaction
+import org.solyton.solawi.bid.module.application.action.isPlatformOwner
 import org.solyton.solawi.bid.module.permission.PermissionException
 import org.solyton.solawi.bid.module.permission.action.db.isGranted
 import org.jetbrains.exposed.sql.selectAll
@@ -102,7 +103,11 @@ fun ReadUserProfiles(): KlAction<Result<Contextual<ReadUserProfiles>>, Result<Us
         requireProfileReadAccess(contextual, userIds)
 
         val userProfileList = UserProfileEntity.find { UserProfilesTable.userId inList userIds }.toList().map { it.toApiType(this)  }
-        UserProfiles(userProfileList)
+        val isPersonalProfileRead = contextual.data.organizationId == null && userIds == listOf(contextual.userId)
+        UserProfiles(
+            all = userProfileList,
+            personalProfileRequired = !isPersonalProfileRead || !isPlatformOwner(contextual.userId)
+        )
     } } x database }
 }
 
@@ -114,7 +119,7 @@ private fun Transaction.requireProfileReadAccess(request: Contextual<ReadUserPro
         if (!isGranted(request.userId, UUID.fromString(request.context), "MANAGE_USERS")) throw PermissionException.AccessDenied
         return
     }
-    val organization = requireManagedProfileOrganization(request.userId, organizationId)
+    val organization = requireManagedOrganization(request.userId, organizationId)
     val members = organization.members.map { it.id.value }.toSet()
     if (!members.containsAll(userIds)) throw PermissionException.AccessDenied
 }
@@ -125,13 +130,14 @@ private fun Transaction.requireProfileImportAccess(request: Contextual<ImportUse
         if (!isGranted(request.userId, UUID.fromString(request.context), "MANAGE_USERS")) throw PermissionException.AccessDenied
         return
     }
-    val organization = requireManagedProfileOrganization(request.userId, organizationId)
+    val organization = requireManagedOrganization(request.userId, organizationId)
     val members = organization.members.map { it.username }.toSet()
     if (!members.containsAll(usernames)) throw PermissionException.AccessDenied
 }
 
-private fun Transaction.requireManagedProfileOrganization(actorId: UUID, organizationId: String): OrganizationEntity {
-    val organization = OrganizationEntity.findById(UUID.fromString(organizationId)) ?: throw PermissionException.AccessDenied
+internal fun Transaction.requireManagedOrganization(actorId: UUID, organizationId: String): OrganizationEntity {
+    val id = runCatching { UUID.fromString(organizationId) }.getOrNull() ?: throw PermissionException.AccessDenied
+    val organization = OrganizationEntity.findById(id) ?: throw PermissionException.AccessDenied
     if (organization.members.none { it.id.value == actorId } || !isGranted(actorId, organization.context.id.value, "MANAGE_USERS")) {
         throw PermissionException.AccessDenied
     }

@@ -20,6 +20,7 @@ import org.solyton.solawi.bid.module.application.data.*
 import org.solyton.solawi.bid.module.application.getRootContextByName
 import org.solyton.solawi.bid.module.application.schema.OrganizationApplicationContextsTable
 import org.solyton.solawi.bid.module.application.schema.OrganizationModuleContextsTable
+import org.solyton.solawi.bid.module.testFramework.createCompletePersonalProfile
 import org.solyton.solawi.bid.module.testFramework.getTestToken
 import java.util.*
 import kotlin.test.assertEquals
@@ -44,6 +45,7 @@ class ApplicationOrganizationTests {
                 val accessToken = client.getTestToken(USERNAME)
 
                 val applicationContextId = getRootContextByName("APPLICATION", accessToken).id
+                createCompletePersonalProfile(USERNAME, accessToken, applicationContextId)
 
                 val applicationsResponse = client.get("applications/all") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json)
