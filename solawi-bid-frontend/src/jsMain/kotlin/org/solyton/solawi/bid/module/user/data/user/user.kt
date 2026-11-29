@@ -33,5 +33,8 @@ import kotlin.getValue
     @ReadWrite val refreshToken: String = "",
     @ReadWrite val profile: UserProfile? = null,
     @ReadOnly val permissions: Permissions = Permissions(),
-    @ReadWrite val organizations: List<Organization> = listOf()
+    @ReadWrite val organizations: List<Organization> = listOf(),
+    val personalProfileLoadedForUser: String? = null,
+    val personalProfileReadErrorForUser: String? = null,
+    val personalProfileRequired: Boolean = true
 )

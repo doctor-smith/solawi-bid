@@ -15,7 +15,7 @@ import org.solyton.solawi.bid.module.user.data.managed.ManagedUser
 import org.solyton.solawi.bid.module.user.data.managedUsers
 import org.solyton.solawi.bid.module.user.data.transform.toDomainType
 import org.solyton.solawi.bid.module.user.data.user
-import org.solyton.solawi.bid.module.user.data.user.profile as userProfile
+import org.solyton.solawi.bid.module.user.service.user.userIdFromToken
 
 
 const val UPDATE_USER_PROFILE = "CreateUserProfile"
@@ -41,6 +41,8 @@ fun updateUserProfile(
             // select user profile.
             user, profiles -> profiles.firstOrNull{ it?.userId == user.id }
         }) contraMap { listOf(it) },
-        (user * userProfile.set) contraMap { it.toDomainType() }
+        user * Writer { profile: UserProfile -> { current ->
+            if (profile.userId == current.userIdFromToken()) current.copy(profile = profile.toDomainType()) else current
+        } }
     )
 )

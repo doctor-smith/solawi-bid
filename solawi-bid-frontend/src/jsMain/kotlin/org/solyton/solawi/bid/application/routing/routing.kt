@@ -1,10 +1,16 @@
 package org.solyton.solawi.bid.application.routing
 
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import org.evoleq.compose.routing.*
 import org.evoleq.device.data.mediaType
+import org.evoleq.math.emit
+import org.evoleq.optics.storage.dispatch
 import org.evoleq.optics.storage.Storage
 import org.evoleq.optics.transform.times
+import org.jetbrains.compose.web.dom.Button
+import org.jetbrains.compose.web.dom.Div
+import org.jetbrains.compose.web.dom.H2
+import org.jetbrains.compose.web.dom.P
 import org.jetbrains.compose.web.dom.Text
 import org.solyton.solawi.bid.application.data.*
 import org.solyton.solawi.bid.application.data.env.type
@@ -52,7 +58,12 @@ import org.solyton.solawi.bid.module.process.component.ClearProcessOnRouteChange
 import org.solyton.solawi.bid.module.shares.application.SHARE_MANAGEMENT_APPLICATION_NAME
 import org.solyton.solawi.bid.module.user.action.user.GET_USERS
 import org.solyton.solawi.bid.module.user.action.user.READ_USER_PROFILES
+import org.solyton.solawi.bid.module.user.action.user.readPersonalUserProfile
+import org.solyton.solawi.bid.module.user.data.userActions
+import org.solyton.solawi.bid.module.user.data.profile.isComplete
+import org.solyton.solawi.bid.module.user.service.user.userIdFromToken
 import org.solyton.solawi.bid.module.values.ProviderId
+import org.solyton.solawi.bid.module.values.UserId
 
 @RoutingDsl
 @Composable
@@ -122,8 +133,13 @@ fun Routing(storage: Storage<Application>): Routes = Routing(
 
                 VersionInfo(storage)
 
-                // render page
-                page()
+                ProfileCompletionGate(
+                    storage = storage,
+                    isPersonalDataPage = currentPath().trimEnd('/') == "/app/private/data",
+                    onOpenProfile = { navigate("/app/private/data") }
+                ) {
+                    page()
+                }
             } }
 
             route("dashboard") {
@@ -322,6 +338,53 @@ fun Routing(storage: Storage<Application>): Routes = Routing(
         }
         route("buttons") {
             component{ TestButtonsPage() }
+        }
+    }
+}
+
+@Composable
+private fun ProfileCompletionGate(
+    storage: Storage<Application>,
+    isPersonalDataPage: Boolean,
+    onOpenProfile: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val user = (storage * userData).read()
+    val userId = (storage * userData * userIdFromToken).emit()
+    var retry by remember { mutableStateOf(0) }
+
+    LaunchedEffect(userId, retry) {
+        if (userId != null) {
+            (storage * userIso * userActions).dispatch(readPersonalUserProfile(UserId(userId)))
+        }
+    }
+
+    when {
+        userId == null -> Div { Text("Die Sitzung konnte nicht geprüft werden. Bitte melde dich erneut an.") }
+        user.personalProfileLoadedForUser != userId && user.personalProfileReadErrorForUser == userId -> {
+            Div(attrs = { attr("data-id", "profile-onboarding-error") }) {
+                H2 { Text("Profil konnte nicht geladen werden") }
+                P { Text("Bitte prüfe deine Verbindung und versuche es erneut.") }
+                Button(attrs = { onClick { retry += 1 } }) { Text("Erneut versuchen") }
+            }
+        }
+        user.personalProfileLoadedForUser != userId -> {
+            Div(attrs = { attr("data-id", "profile-onboarding-loading") }) {
+                Text("Profil wird geladen")
+            }
+        }
+        !user.personalProfileRequired || user.profile?.isComplete() == true || isPersonalDataPage -> content()
+        else -> {
+            Div(attrs = {
+                attr("data-id", "profile-onboarding-dialog")
+                attr("role", "dialog")
+                attr("aria-modal", "true")
+                attr("style", "padding:2rem")
+            }) {
+                H2 { Text("Profil erforderlich") }
+                P { Text("Bitte ergänze Vorname, Nachname und deine Adresse, bevor du die App weiter nutzt.") }
+                Button(attrs = { onClick { onOpenProfile() } }) { Text("Profil ausfüllen") }
+            }
         }
     }
 }

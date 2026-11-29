@@ -81,7 +81,6 @@ import org.solyton.solawi.bid.module.style.wrap.Wrap
 import org.solyton.solawi.bid.module.user.action.organization.readOrganizations
 import org.solyton.solawi.bid.module.user.action.permission.readUserPermissionsAction
 import org.solyton.solawi.bid.module.user.action.user.createUserProfile
-import org.solyton.solawi.bid.module.user.action.user.readPersonalUserProfile
 import org.solyton.solawi.bid.module.user.action.user.updateUser
 import org.solyton.solawi.bid.module.user.action.user.updateUserProfile
 import org.solyton.solawi.bid.module.user.component.modal.showUpdateUserModal
@@ -97,6 +96,7 @@ import org.solyton.solawi.bid.module.user.data.deviceData
 import org.solyton.solawi.bid.module.user.data.i18n
 import org.solyton.solawi.bid.module.user.data.managed.ManagedUser
 import org.solyton.solawi.bid.module.user.data.profile.FullNameOrBlank
+import org.solyton.solawi.bid.module.user.data.profile.isComplete
 import org.solyton.solawi.bid.module.user.data.profile.addresses
 import org.solyton.solawi.bid.module.user.data.profile.phoneNumber
 import org.solyton.solawi.bid.module.user.data.profile.phoneNumber1
@@ -375,14 +375,9 @@ fun UserProfile(
 
     val userId = userDataStorage * userIdFromToken map { it?.let{UserId(it)} }
 
-    LaunchedEffect(userId.emit()) {
-        val id = userId.emit()
-        if(id != null) {
-            (storage * userIso * userActions).dispatch(readPersonalUserProfile(id))
-        }
-    }
     LaunchedEffect(userProfileStorage.read()) {
         userProfileState = userProfileStorage.read()
+        if (userProfileStorage.read()?.isComplete() != true) opened = true
     }
 
     // User Profile
@@ -468,7 +463,7 @@ fun UserProfile(
                                     title = profile.title?.let { Title(it) },
                                     phoneNumber = profile.phoneNumber?.let { PhoneNumber(it) },
                                     phoneNumber1 = profile.phoneNumber1?.let { PhoneNumber(it) },
-                                    addresses = profile.addresses.map {
+                                    addresses = if (userProfileStorage.read()?.addresses.isNullOrEmpty()) emptyList() else profile.addresses.map {
                                         UpdateAddress(
                                             it.addressId,
                                             it.recipientName,
@@ -481,6 +476,20 @@ fun UserProfile(
                                             it.countryCode,
                                         )
                                     },
+                                    newAddress = if (userProfileStorage.read()?.addresses.isNullOrEmpty()) {
+                                        profile.addresses.firstOrNull()?.let {
+                                            CreateAddress(
+                                                it.recipientName,
+                                                it.organizationName,
+                                                it.addressLine1,
+                                                it.addressLine2,
+                                                it.city,
+                                                it.stateOrProvince,
+                                                it.postalCode,
+                                                it.countryCode
+                                            )
+                                        }
+                                    } else null
                                 )
                                 scope.launch {
                                     (storage * userIso * userActions) dispatch updateUserProfile(data)
