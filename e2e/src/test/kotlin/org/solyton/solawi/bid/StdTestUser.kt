@@ -7,6 +7,7 @@ import org.solyton.solawi.bid.module.authentication.data.api.AccessToken
 import org.solyton.solawi.bid.module.values.Password
 import org.solyton.solawi.bid.module.values.Username
 import java.nio.file.Files
+import java.nio.file.Path
 
 sealed interface TestUser {
     val username: Username
@@ -37,6 +38,8 @@ data class TestUserContext(
     val page: Page,
     val context: BrowserContext
 ) : AutoCloseable {
+    internal var privateDiagnosticsDirectory: Path? = null
+
     override fun close() {
         context.close()
     }

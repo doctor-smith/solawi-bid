@@ -15,6 +15,7 @@ import org.solyton.solawi.bid.TestConfig.SCREENSHOT_ROOT_DIR
 import org.solyton.solawi.bid.application.pipeline.installSerializers
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
@@ -177,7 +178,7 @@ private val browserErrorTypes = listOf(
 )
 
 /** Record response statuses and static route labels. Browser data can contain credentials. */
-fun <T> Page.withFailureDiagnostics(testCase: String? = null, block: () -> T): T {
+fun <T> Page.withFailureDiagnostics(testCase: String? = null, privateDirectory: Path? = null, block: () -> T): T {
     val networkLog = StringBuilder()
     val browserErrors = mutableListOf<String>()
     val errorListener = Consumer<String> { error ->
@@ -201,6 +202,10 @@ fun <T> Page.withFailureDiagnostics(testCase: String? = null, block: () -> T): T
             Files.createDirectories(dir)
             Files.writeString(dir.resolve("failure-network.log"), networkLog.toString())
             Files.writeString(dir.resolve("failure-browser-errors.log"), browserErrors.joinToString("\n"))
+            privateDirectory?.let {
+                writePrivateDiagnostic(it, "failure-network.log", networkLog.toString())
+                writePrivateDiagnostic(it, "failure-browser-errors.log", browserErrors.joinToString("\n"))
+            }
             val shareType = getByDataId("shares.page.share-type")
             val toggle = shareType.getByDataId("shares.page.share-type.chevron")
             val create = shareType.getByDataId("shares.page.share-type.create-button")
@@ -221,15 +226,29 @@ fun <T> Page.withFailureDiagnostics(testCase: String? = null, block: () -> T): T
     }
 }
 
-fun <T> TestUserContext.withFailureDiagnostics(testCase: String? = null, block: () -> T): T =
-    page.withFailureDiagnostics(testCase, block)
+fun <T> TestUserContext.withFailureDiagnostics(testCase: String? = null, block: () -> T): T {
+    val testUser = user as? StdTestUser
+    val directory = if (testUser != null && testCase?.endsWith("/user-actions") == true) {
+        recordLocalTestUser(testCase, testUser)
+    } else null
+    privateDiagnosticsDirectory = directory
+    return try {
+        page.withFailureDiagnostics(testCase, directory, block)
+    } finally {
+        privateDiagnosticsDirectory = null
+    }
+}
 
-fun recordLocalTestUser(testCase: String, user: StdTestUser) {
-    if (System.getenv("E2E_LOCAL_DIAGNOSTICS") != "true" || System.getenv("CI") != null || TestConfig.BASE_URL != "http://localhost:18080") return
+fun recordLocalTestUser(testCase: String, user: StdTestUser): Path? {
+    val enabled = System.getenv("E2E_LOCAL_DIAGNOSTICS") == "true" && System.getenv("CI") == null && TestConfig.BASE_URL == "http://localhost:18080"
+    return recordLocalTestUser(testCase, user, Paths.get("build", "private-e2e-runs"), enabled)
+}
 
+internal fun recordLocalTestUser(testCase: String, user: StdTestUser, root: Path, enabled: Boolean): Path? {
+    if (!enabled) return null
     val parts = testCase.split('/').filter { it.isNotBlank() }
     require(parts.isNotEmpty() && parts.all { it.matches(Regex("[A-Za-z0-9._-]+")) && it != "." && it != ".." })
-    val privateDirectory = Paths.get("build", "private-e2e-runs").resolve(parts.joinToString("/"))
+    val privateDirectory = root.resolve(parts.joinToString("/"))
     val directoryPermissions = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
     val filePermissions = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
     Files.createDirectories(privateDirectory, directoryPermissions)
@@ -238,6 +257,23 @@ fun recordLocalTestUser(testCase: String, user: StdTestUser) {
     Files.createFile(file, filePermissions)
     Files.writeString(file, "username: ${user.username.value}\npassword: ${user.password.value}\n", StandardOpenOption.WRITE)
     println("Local test user credentials: $file")
+    return runDirectory
+}
+
+private fun writePrivateDiagnostic(directory: Path, fileName: String, contents: String) {
+    val file = directory.resolve(fileName)
+    Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+    Files.writeString(file, contents, StandardOpenOption.WRITE)
+}
+
+fun TestUserContext.recordLocalProfileName(firstName: String, lastName: String) {
+    val directory = privateDiagnosticsDirectory ?: return
+    appendLocalProfileName(directory, firstName, lastName)
+}
+
+internal fun appendLocalProfileName(directory: Path, firstName: String, lastName: String) {
+    val name = "$firstName $lastName".replace(Regex("[\\r\\n]+"), " ")
+    Files.writeString(directory.resolve("user.log"), "full name: $name\n", StandardOpenOption.APPEND)
 }
 
 fun Page.waitForApi(
