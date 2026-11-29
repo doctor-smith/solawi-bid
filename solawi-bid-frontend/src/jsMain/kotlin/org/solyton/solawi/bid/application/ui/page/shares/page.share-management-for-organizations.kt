@@ -178,9 +178,6 @@ fun ShareManagementForOrganizationsPage(storage: Storage<Application>, providerI
             distributionManagementActions dispatch readDistributionPoints(providerId.value)
         }
         launch {
-           bankingApplicationActions dispatch readFiscalYears(providerId.value)
-        }
-        launch {
             bankingApplicationActions dispatch readBankAccounts(LegalEntityId(providerId.value))
         }
 
@@ -188,20 +185,6 @@ fun ShareManagementForOrganizationsPage(storage: Storage<Application>, providerI
             userActions dispatch readOrganizations()
 
         }
-    }
-    val organization = organizationsStorage.read().search { it.organizationId == providerId.value }
-    val mayReadMembers = organization?.let { (userStorage * isGranted("MANAGE_USERS", it.contextId)).read() } == true
-    LaunchedEffect(providerId, mayReadMembers) {
-        if (mayReadMembers) userActions dispatch readOrganizationUsers(providerId.value)
-    }
-    if (organization == null || usersStorage.read().isEmpty()) return
-    LaunchedEffect(usersStorage.read()) {
-        launch {
-            if (mayReadMembers) userActions dispatch readUserProfiles(memberStorage.read().map { it.memberId }, organizationId = providerId.value)
-        }
-    }
-
-    LaunchedEffect(providerId) {
         launch {
             bankingApplicationActions dispatch readPersonalLegalEntity(
                 partyId = providerId.value,
@@ -214,6 +197,23 @@ fun ShareManagementForOrganizationsPage(storage: Storage<Application>, providerI
                     }
                 },
             )
+        }
+    }
+    val organizationLegalEntity = Read(legalEntityStorage) map {
+        it.legalEntityId.takeIf { id -> it.partyId.value == providerId.value && id.value != NIL_UUID }
+    }
+    LaunchedEffectOnSource(organizationLegalEntity) {
+        organizationLegalEntity.emit()?.let { bankingApplicationActions dispatch readFiscalYears(it.value) }
+    }
+    val organization = organizationsStorage.read().search { it.organizationId == providerId.value }
+    val mayReadMembers = organization?.let { (userStorage * isGranted("MANAGE_USERS", it.contextId)).read() } == true
+    LaunchedEffect(providerId, mayReadMembers) {
+        if (mayReadMembers) userActions dispatch readOrganizationUsers(providerId.value)
+    }
+    if (organization == null || usersStorage.read().isEmpty()) return
+    LaunchedEffect(usersStorage.read()) {
+        launch {
+            if (mayReadMembers) userActions dispatch readUserProfiles(memberStorage.read().map { it.memberId }, organizationId = providerId.value)
         }
     }
 
