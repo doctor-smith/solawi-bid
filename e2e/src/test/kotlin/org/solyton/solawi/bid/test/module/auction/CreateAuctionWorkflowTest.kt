@@ -25,6 +25,8 @@ import org.solyton.solawi.bid.workflow.auction.CreateAuctionWorkflow
 import org.solyton.solawi.bid.workflow.auction.UpdateAuctionFromAuctionsPageWorkflow
 import org.solyton.solawi.bid.workflow.auction.UpdateAuctionInput
 import org.solyton.solawi.bid.workflow.organization.*
+import org.solyton.solawi.bid.workflow.user.CreateProfileInput
+import org.solyton.solawi.bid.workflow.user.CreateProfileWorkflow
 import org.solyton.solawi.bid.workflow.user.UserLoginInput
 import org.solyton.solawi.bid.workflow.user.UserLoginWorkflow
 
@@ -96,6 +98,7 @@ class CreateAuctionWorkflowTest {
                 run(UserLoginWorkflow(this)) withInput UserLoginInput()
 
                 val organizationName = "e2e-create-auction-org-$suffix"
+                run(CreateProfileWorkflow(this)) withInput CreateProfileInput(organizationName = organizationName)
                 run(CreateOrganizationWorkflow(this)) withInput CreateOrganizationInput(
                     organizationName = organizationName,
                     appsToBook = ApplicationBookingConfig.from(
