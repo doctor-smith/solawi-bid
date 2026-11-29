@@ -3,6 +3,7 @@ package org.solyton.solawi.bid.module.bid.routing
 import com.typesafe.config.ConfigFactory
 import io.ktor.client.HttpClient
 import io.ktor.client.request.*
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
 import io.ktor.server.config.HoconApplicationConfig
 import io.ktor.server.testing.testApplication
@@ -11,17 +12,26 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.evoleq.ktorx.headers.Header
+import org.evoleq.ktorx.result.Result
+import org.evoleq.ktorx.result.ResultSerializer
 import org.evoleq.uuid.UUID_ZERO
 import org.jetbrains.exposed.sql.Database
+import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.Transaction
+import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.junit.jupiter.api.Test
 import org.solyton.solawi.bid.Api
 import org.solyton.solawi.bid.module.application.routing.findUserId
+import org.solyton.solawi.bid.module.application.repository.createLifecycleStage
+import org.solyton.solawi.bid.module.application.schema.ApplicationEntity
+import org.solyton.solawi.bid.module.application.schema.ApplicationsTable
+import org.solyton.solawi.bid.module.application.schema.OrganizationApplicationContextEntity
 import org.solyton.solawi.bid.module.bid.action.db.addRound
 import org.solyton.solawi.bid.module.bid.action.db.createAuction
 import org.solyton.solawi.bid.module.bid.data.api.*
+import org.solyton.solawi.bid.module.bid.data.api.Auctions as ApiAuctions
 import org.solyton.solawi.bid.module.bid.data.values.AuctionId
 import org.solyton.solawi.bid.module.bid.schema.*
 import org.solyton.solawi.bid.module.bid.service.assignAuctionRoles
@@ -30,12 +40,16 @@ import org.solyton.solawi.bid.module.permission.repository.createRootContext
 import org.solyton.solawi.bid.module.permission.repository.createRightIfNotExists
 import org.solyton.solawi.bid.module.permission.schema.ContextEntity
 import org.solyton.solawi.bid.module.permission.schema.ContextsTable
+import org.solyton.solawi.bid.module.permission.schema.RoleRightContexts
+import org.solyton.solawi.bid.module.permission.schema.UserRoleContext
 import org.solyton.solawi.bid.module.testFramework.getTestToken
 import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
+import org.solyton.solawi.bid.module.user.schema.UserOrganization
 import org.solyton.solawi.bid.module.values.ProviderId
 import java.io.File
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 
 class AuctionAuthorizationRoutingTests {
     @Api @Test
@@ -58,6 +72,16 @@ class AuctionAuthorizationRoutingTests {
                 assignAuctionRoles(findUserId(manager), UUID.fromString(own.context), "AUCTION_MANAGER")
                 own to foreign
             }
+            val list = client.get("auction/all") {
+                bearerAuth(token)
+                header(Header.CONTEXT, foreign.context)
+            }
+            assertEquals(HttpStatusCode.OK, list.status)
+            val auctions = assertIs<Result.Success<ApiAuctions>>(
+                Json.decodeFromString(ResultSerializer<ApiAuctions>(), list.bodyAsText())
+            ).data
+            assertEquals(listOf(own.auction), auctions.list.map { it.id })
+
             fun state() = transaction(database) {
                 val tables = listOf(AuctionsTable, AuctionBiddersTable, RoundCommentsTable, AcceptedRoundsTable)
                 val rows = tables.associateWith { table ->
@@ -103,6 +127,66 @@ class AuctionAuthorizationRoutingTests {
                 val comment = RoundCommentsTable.selectAll().single()
                 assertEquals(own.round, comment[RoundCommentsTable.roundId].value.toString())
             }
+        }
+    }
+
+    @Api @Test
+    fun bookedAuctionCreationRequiresTargetRightsAndPreservesRoleAssignments() = runBlocking {
+        val url = "jdbc:h2:mem:auction_create_authz_${UUID.randomUUID()};DB_CLOSE_DELAY=-1"
+        testApplication {
+            environment {
+                config = HoconApplicationConfig(
+                    ConfigFactory.parseString("database.url = \"$url\"")
+                        .withFallback(ConfigFactory.parseFile(File("src/test/resources/bid.api.test.conf"))).resolve()
+                )
+            }
+            val token = client.getTestToken(manager)
+            val database = Database.connect(url, driver = "org.h2.Driver", user = "root", password = "")
+            val (own, foreign, outsideWithRole) = transaction(database) {
+                SchemaUtils.create(UserOrganization)
+                val actor = findUserId(manager)
+                val application = ApplicationEntity.find { ApplicationsTable.name eq "AUCTIONS" }.single()
+                val stage = createLifecycleStage("AUCTION_CREATE_FIXTURE", "Fixture", actor)
+                val own = seedAuction(application.defaultContext, "Managed booking")
+                val foreign = seedAuction(application.defaultContext, "Unrelated booking")
+                val outsideWithRole = seedAuction(application.defaultContext, "Booking without membership")
+                for (fixture in listOf(own, foreign, outsideWithRole)) {
+                    OrganizationApplicationContextEntity.new {
+                        organizationId = UUID.fromString(fixture.organization)
+                        context = ContextEntity[UUID.fromString(fixture.context)]
+                        this.application = application
+                        lifecycleStage = stage
+                        createdBy = actor
+                    }
+                }
+                UserOrganization.insert {
+                    it[userId] = actor
+                    it[organizationId] = UUID.fromString(own.organization)
+                }
+                assignAuctionRoles(actor, UUID.fromString(own.context), "AUCTION_MANAGER")
+                assignAuctionRoles(actor, UUID.fromString(outsideWithRole.context), "AUCTION_MANAGER")
+                Triple(own, foreign, outsideWithRole)
+            }
+            fun state() = transaction(database) {
+                listOf(AuctionsTable, OrganizationAuctionsTable, UserRoleContext, RoleRightContexts).associateWith { table ->
+                    table.selectAll().map { row -> table.columns.map { row[it] } }.toSet()
+                }
+            }
+            val before = state()
+            val denied = operation(HttpMethod.Post, "auction/create", CreateAuction("Foreign", date, foreign.context))
+            assertEquals(HttpStatusCode.Forbidden, client.runOperation(denied, token, own.context))
+            assertEquals(before, state())
+            val missingMembership = operation(HttpMethod.Post, "auction/create", CreateAuction("Outside", date, outsideWithRole.context))
+            assertEquals(HttpStatusCode.Forbidden, client.runOperation(missingMembership, token, outsideWithRole.context))
+            assertEquals(before, state())
+
+            val allowed = operation(HttpMethod.Post, "auction/create", CreateAuction("Own", date, own.context))
+            assertEquals(HttpStatusCode.OK, client.runOperation(allowed, token, foreign.context))
+            val after = state()
+            assertEquals(before.getValue(UserRoleContext), after.getValue(UserRoleContext))
+            assertEquals(before.getValue(RoleRightContexts), after.getValue(RoleRightContexts))
+            assertEquals(before.getValue(AuctionsTable).size + 1, after.getValue(AuctionsTable).size)
+            assertEquals(before.getValue(OrganizationAuctionsTable).size + 1, after.getValue(OrganizationAuctionsTable).size)
         }
     }
 

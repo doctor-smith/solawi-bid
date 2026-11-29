@@ -28,8 +28,10 @@ import org.solyton.solawi.bid.module.bid.schema.*
 import org.solyton.solawi.bid.module.bid.schema.Auctions
 import org.solyton.solawi.bid.module.bid.service.addUserAsOwnerToContext
 import org.solyton.solawi.bid.module.bid.service.cloneDefaultAuctionContext
-import org.solyton.solawi.bid.module.permission.repository.getUserRightContexts
+import org.solyton.solawi.bid.module.permission.PermissionException
+import org.solyton.solawi.bid.module.permission.action.db.isGranted
 import org.solyton.solawi.bid.module.permission.exception.ContextException
+import org.solyton.solawi.bid.module.permission.repository.getUserRightContexts
 import org.solyton.solawi.bid.module.permission.schema.*
 import org.solyton.solawi.bid.module.user.exception.OrganizationException
 import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
@@ -42,9 +44,24 @@ val CreateAuction = KlAction<Result<Contextual<CreateAuction>>, Result<ApiAuctio
     auction: Result<Contextual<CreateAuction>> -> DbAction {
         database -> auction bindSuspend  { contextual -> resultTransaction(database) {
             val auctionContextId = UUID.fromString(contextual.data.contextId)
-            cloneDefaultAuctionContext(contextual.userId, auctionContextId)
-
-            addUserAsOwnerToContext(contextual.userId, auctionContextId)
+            val actorId = contextual.userId
+            val bookings = OrganizationApplicationContextEntity.find {
+                OrganizationApplicationContextsTable.contextId eq auctionContextId
+            }.limit(2).toList()
+            val mayCreateInTarget = isGranted(actorId, auctionContextId, "CREATE_AUCTION")
+            if (bookings.isEmpty()) {
+                if (!mayCreateInTarget && !isGranted(actorId, UUID.fromString(contextual.context), "CREATE_AUCTION")) {
+                    throw PermissionException.AccessDenied
+                }
+                cloneDefaultAuctionContext(actorId, auctionContextId)
+                addUserAsOwnerToContext(actorId, auctionContextId)
+            } else {
+                val booking = bookings.singleOrNull() ?: throw PermissionException.AccessDenied
+                val organization = OrganizationEntity.findById(booking.organizationId) ?: throw PermissionException.AccessDenied
+                if (booking.application.name != "AUCTIONS" || !mayCreateInTarget || organization.members.none { it.id.value == actorId }) {
+                    throw PermissionException.AccessDenied
+                }
+            }
 
             createAuction(
                 name = contextual.data.name,
