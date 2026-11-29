@@ -197,6 +197,7 @@ fun installSerializers() { if(serializers.isEmpty()) {
         add<UserStatus>(UserStatus.serializer())
         add<Users>(Users.serializer())
         add<GetUsers>(GetUsers.serializer())
+        add<ReadOrganizationUsers>(ReadOrganizationUsers.serializer())
         add<UserQuery>(UserQuery.serializer())
         add<ChangePassword>(ChangePassword.serializer())
         add<UpdateUser>(UpdateUser.serializer())
