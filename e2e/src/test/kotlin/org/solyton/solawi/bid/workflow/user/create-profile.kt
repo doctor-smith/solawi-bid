@@ -2,13 +2,13 @@ package org.solyton.solawi.bid.workflow.user
 
 import org.solyton.solawi.bid.TestUserContext
 import org.solyton.solawi.bid.TestWorkflow
-import org.solyton.solawi.bid.assertThat
 import org.solyton.solawi.bid.module.user.data.api.userprofile.UserProfile
 import org.solyton.solawi.bid.module.values.Firstname
 import org.solyton.solawi.bid.module.values.Lastname
 import org.solyton.solawi.bid.module.values.PhoneNumber
 import org.solyton.solawi.bid.pageobjects.application.dashboard.DashboardPage
 import org.solyton.solawi.bid.pageobjects.module.user.PersonalDataPage
+import org.solyton.solawi.bid.pageobjects.module.user.ProfileOnboardingPage
 import org.solyton.solawi.bid.pageobjects.shared.NavBar
 import org.solyton.solawi.bid.waitForLoadingToFinish
 
@@ -35,10 +35,13 @@ class CreateProfileWorkflow(
         val navBar = NavBar(page)
         val dashboardPage = DashboardPage(page)
         val personalDataPage = PersonalDataPage(page)
+        val onboarding = ProfileOnboardingPage(page)
 
-        val personalDataCard = dashboardPage.privateDataCard()
-        assertThat(personalDataCard).isVisible()
-        personalDataCard.click()
+        if (onboarding.isRequired()) {
+            onboarding.openProfile()
+        } else {
+            dashboardPage.privateDataCard().click()
+        }
         waitForLoadingToFinish()
 
         val profile = personalDataPage.createProfile(
