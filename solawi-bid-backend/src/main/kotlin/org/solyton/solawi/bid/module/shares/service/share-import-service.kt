@@ -5,6 +5,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
+import org.jetbrains.exposed.sql.selectAll
 import org.joda.time.DateTime
 import org.solyton.solawi.bid.module.distribution.repository.validatedDistributionPoint
 import org.solyton.solawi.bid.module.shares.data.internal.ChangeReason
@@ -13,6 +14,7 @@ import org.solyton.solawi.bid.module.shares.data.internal.ShareStatus
 import org.solyton.solawi.bid.module.shares.exception.ShareException
 import org.solyton.solawi.bid.module.shares.exception.ShareStatusException
 import org.solyton.solawi.bid.module.shares.repository.finalPricePerShare
+import org.solyton.solawi.bid.module.shares.repository.lockShareOfferFiscalYear
 import org.solyton.solawi.bid.module.shares.repository.updateCoSubscribersByUsernames
 import org.solyton.solawi.bid.module.shares.repository.validatedShareOffer
 import org.solyton.solawi.bid.module.shares.repository.validatedUserProfile
@@ -47,6 +49,16 @@ fun Transaction.importShareSubscriptions(
 ): List<ShareSubscriptionEntity> {
     val shareOfferIds = shares.map { it.shareOfferId }
     val userProfileIds = shares.map { it.userProfileId }
+    shareOfferIds.distinct().sorted().forEach { offerId ->
+        if (lockShareOfferFiscalYear(offerId) != fiscalYearId) {
+            throw ShareException.FiscalYearMismatch(fiscalYearId.toString(), offerId.toString())
+        }
+    }
+    ShareSubscriptionsTable.selectAll().where {
+        (ShareSubscriptionsTable.fiscalYearId eq fiscalYearId) and
+            (ShareSubscriptionsTable.shareOfferId inList shareOfferIds) and
+            (ShareSubscriptionsTable.userProfileId inList userProfileIds)
+    }.orderBy(ShareSubscriptionsTable.id).forUpdate().toList()
     val existingShareSubscriptionsMap: Map<UUID, ShareSubscriptionEntity> = ShareSubscriptionEntity.find {
         ShareSubscriptionsTable.fiscalYearId eq fiscalYearId and
         (ShareSubscriptionsTable.shareOfferId inList shareOfferIds) and
