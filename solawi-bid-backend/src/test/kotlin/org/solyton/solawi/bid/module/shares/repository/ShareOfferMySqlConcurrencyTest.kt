@@ -17,6 +17,8 @@ import org.solyton.solawi.bid.module.shares.schema.PricingType
 import org.solyton.solawi.bid.module.shares.schema.ShareOfferEntity
 import org.solyton.solawi.bid.module.shares.schema.ShareStatusEntity
 import org.solyton.solawi.bid.module.shares.schema.ShareStatusTable
+import org.solyton.solawi.bid.module.shares.service.ShareToImport
+import org.solyton.solawi.bid.module.shares.service.importShareSubscriptions
 import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
 import org.solyton.solawi.bid.module.user.schema.UserEntity
 import org.solyton.solawi.bid.module.user.schema.UserProfileEntity
@@ -215,6 +217,51 @@ class ShareOfferMySqlConcurrencyTest {
         }
     }
 
+    @Test
+    fun `offer change committed first rejects import with old year`() {
+        val fixture = fixture()
+        val firstReady = CountDownLatch(1)
+        val finishFirst = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val first = pool.submit {
+                transaction(database) {
+                    updateShareOffer(fixture.offer, fixture.type, fixture.nextYear, 20.0, PricingType.FIXED, false, UUID_ZERO)
+                    firstReady.countDown()
+                    check(finishFirst.await(20, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(firstReady.await(20, TimeUnit.SECONDS))
+            val second = pool.submit {
+                secondStarted.countDown()
+                transaction(database) {
+                    importShareSubscriptions(
+                        false, fixture.provider, fixture.year,
+                        listOf(ShareToImport(fixture.offer, fixture.profile, fixture.point, 1, null, null, ShareStatus.PendingActivation, emptyList())),
+                        UUID_ZERO
+                    )
+                }
+            }
+            assertTrue(secondStarted.await(20, TimeUnit.SECONDS))
+            assertFailsWith<TimeoutException> { second.get(500, TimeUnit.MILLISECONDS) }
+            finishFirst.countDown()
+            first.get(20, TimeUnit.SECONDS)
+            assertIs<ShareException.FiscalYearMismatch>(
+                assertFailsWith<ExecutionException> { second.get(20, TimeUnit.SECONDS) }.cause
+            )
+            transaction(database) {
+                val offer = requireNotNull(ShareOfferEntity.findById(fixture.offer))
+                assertEquals(fixture.nextYear, offer.fiscalYear.id.value)
+                assertFalse(offer.shareSubscriptions.any())
+            }
+        } finally {
+            finishFirst.countDown()
+            pool.shutdownNow()
+            assertTrue(pool.awaitTermination(20, TimeUnit.SECONDS))
+        }
+    }
+
     private fun org.jetbrains.exposed.sql.Transaction.reassign(subscription: UUID, fixture: Fixture) =
         updateShareSubscription(
             subscription, fixture.offer, fixture.profile, ShareStatus.PendingActivation, fixture.point,
@@ -229,8 +276,10 @@ class ShareOfferMySqlConcurrencyTest {
     }
 
     private fun fixture(): Fixture = transaction(database) {
-        if (ShareStatusEntity.find { ShareStatusTable.name eq ShareStatus.PendingActivation.toString() }.empty()) {
-            createTestShareStatus(ShareStatus.PendingActivation)
+        listOf(ShareStatus.PendingActivation, ShareStatus.External).forEach { status ->
+            if (ShareStatusEntity.find { ShareStatusTable.name eq status.toString() }.empty()) {
+                createTestShareStatus(status)
+            }
         }
         val context = ContextEntity.new {
             name = "test-${UUID.randomUUID()}"
@@ -259,10 +308,11 @@ class ShareOfferMySqlConcurrencyTest {
         val type = createShareType(provider, "Test", "test", "Test", UUID_ZERO)
         val offer = createShareOffer(type.id.value, year.id.value, 20.0, PricingType.FIXED, false, UUID_ZERO)
         val point = createDistributionPoint("Test", null, provider, UUID_ZERO)
-        Fixture(type.id.value, offer.id.value, year.id.value, nextYear.id.value, profile.id.value, point.id.value)
+        Fixture(provider, type.id.value, offer.id.value, year.id.value, nextYear.id.value, profile.id.value, point.id.value)
     }
 
     private data class Fixture(
+        val provider: UUID,
         val type: UUID,
         val offer: UUID,
         val year: UUID,
