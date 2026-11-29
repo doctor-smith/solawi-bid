@@ -10,6 +10,7 @@ import org.solyton.solawi.bid.pageobjects.application.dashboard.DashboardPage
 import org.solyton.solawi.bid.pageobjects.module.user.PersonalDataPage
 import org.solyton.solawi.bid.pageobjects.module.user.ProfileOnboardingPage
 import org.solyton.solawi.bid.pageobjects.shared.NavBar
+import org.solyton.solawi.bid.recordLocalProfileName
 import org.solyton.solawi.bid.waitForLoadingToFinish
 
 data class CreateProfileInput(
@@ -59,6 +60,7 @@ class CreateProfileWorkflow(
             input.countryCode,
             input.stateOrProvince
         )
+        recordLocalProfileName(profile.firstName, profile.lastName)
         navBar.moveToDashboard()
         return profile
     }
