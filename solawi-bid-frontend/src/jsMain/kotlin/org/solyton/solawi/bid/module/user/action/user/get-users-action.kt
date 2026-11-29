@@ -6,6 +6,7 @@ import org.evoleq.optics.storage.Action
 import org.solyton.solawi.bid.module.permissions.data.Permissions
 import org.solyton.solawi.bid.module.user.data.Application
 import org.solyton.solawi.bid.module.user.data.api.GetUsers
+import org.solyton.solawi.bid.module.user.data.api.ReadOrganizationUsers
 import org.solyton.solawi.bid.module.user.data.api.Users
 import org.solyton.solawi.bid.module.user.data.managed.ManagedUser
 import org.solyton.solawi.bid.module.user.data.transform.toDomainType
@@ -29,5 +30,23 @@ fun getUsers(nameSuffix: String = "") = Action<Application, GetUsers, Users>(
                     Permissions()
                 )
             })}
+    }
+)
+
+fun readOrganizationUsers(organizationId: String) = Action<Application, ReadOrganizationUsers, Users>(
+    name = "READ_ORGANIZATION_USERS",
+    reader = { ReadOrganizationUsers(listOf("organization" to organizationId)) },
+    endPoint = ReadOrganizationUsers::class,
+    writer = { users ->
+        { application ->
+            val cachedUsers = application.managedUsers.associateBy { it.id }
+            val members = users.all.associate { member ->
+                val status = member.status.toDomainType()
+                val user = cachedUsers[member.id]?.copy(username = member.username, status = status)
+                    ?: ManagedUser(member.id, member.username, "", status, Permissions())
+                member.id to user
+            }
+            application.copy(managedUsers = (cachedUsers + members).values.toList())
+        }
     }
 )
