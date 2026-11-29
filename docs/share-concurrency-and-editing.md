@@ -28,15 +28,17 @@ Eine zweite Transaktion, die dasselbe Angebot benötigt, wartet auf die erste. D
 
 ## 4. Concurrency-Tests
 
-H2-Tests allein belegen nicht, wie sich MySQL-Sperren verhalten. Für den Nachweis wurde eine separate temporäre Datenbank im isolierten E2E-MySQL-Container angelegt und nur das Schema ohne bestehende Nutzdaten übernommen; die vorhandene E2E- und die Entwicklungsdatenbank blieben unangetastet. Der Nutzer hat das Anlegen und anschließende Löschen dieser separaten Datenbank freigegeben; sie existiert derzeit noch.
+H2-Tests allein belegen nicht, wie sich MySQL-Sperren verhalten. Für den Nachweis wurde eine separate temporäre Datenbank im isolierten E2E-MySQL-Container angelegt und nur das Schema ohne bestehende Nutzdaten übernommen; die vorhandene E2E- und die Entwicklungsdatenbank blieben dabei unangetastet. Der Nutzer hat das Anlegen und anschließende Löschen dieser separaten Datenbank freigegeben; sie wurde danach entfernt.
 
 Der Container meldet MySQL `9.7.0` und `InnoDB`. Die Tests verwenden ausdrücklich die von der Anwendung konfigurierte Isolation `READ_COMMITTED`, statt sich auf den abweichenden Server-Standard zu verlassen. Zwei unabhängige Transaktionen werden kontrolliert koordiniert; anschließend wird der gespeicherte Zustand geprüft.
 
-Acht MySQL-Tests bestehen: Angebotsänderung gegenüber Aboanlage, Abo-Umhängen, Import und Rollover in jeweils beiden Reihenfolgen. Für die neu hinzugefügten Konfliktfälle wurde der Fehler vor der jeweiligen Korrektur reproduziert. Außerdem bestanden sieben Shares-API-, 28 Import- und sechs Rollover-Tests. Der MySQL-Nachweis deckt noch nicht alle Varianten ab, insbesondere Import-Override und parallele Mehrfachimporte. Vollständige Backend- und E2E-Abnahme stehen noch aus.
+Acht MySQL-Tests bestehen: Angebotsänderung gegenüber Aboanlage, Abo-Umhängen, Import und Rollover in jeweils beiden Reihenfolgen. Für die neu hinzugefügten Konfliktfälle wurde der Fehler vor der jeweiligen Korrektur reproduziert. Außerdem bestanden sieben Shares-API-, 28 Import- und sechs Rollover-Tests sowie die vollständigen Backend-Testgruppen und 36 E2E-Tests. Der MySQL-Nachweis deckt noch nicht alle Varianten ab, insbesondere Import-Override und parallele Mehrfachimporte; die Sicherheitsabnahme insgesamt bleibt offen.
 
 ## 5. Später: Bearbeitungssperre und WebSocket
 
 Nach der SMA-596-Abnahme soll eine eigene Funktion anzeigen, welcher Datensatz gerade bearbeitet wird, und andere Nutzer währenddessen am Bearbeiten hindern. Die Kommunikation soll über WebSockets erfolgen; die Implementierung soll den funktionalen Vorgaben des [CSA-Entwurfs](https://github.com/doctor-smith/compositional-software-architecture) folgen. Der Entwurf ist per SSH erreichbar, wurde für diese Notiz aber noch nicht ausgewertet.
+
+Der Nutzer hat festgelegt, dass die Bearbeitungssperren in einer Datenbanktabelle gespeichert werden sollen. Dafür ist bei der späteren Implementierung eine Migration erforderlich. Weder diese Tabelle noch die Migration oder die WebSocket-Funktion sind bisher implementiert. Die kurzfristigen Transaktionssperren aus Abschnitt 3 verwenden dagegen Zeilensperren auf den bestehenden Tabellen und benötigen keine eigene Lock-Tabelle.
 
 Ein WebSocket ist eine dauerhafte Verbindung, über die Server und Browser Ereignisse austauschen können, ohne für jede Änderung eine neue Anfrage zu starten. Eine denkbare Folge ist: Bearbeitung anfordern, Berechtigung und Sperre serverseitig prüfen, Ergebnis an berechtigte Beteiligte melden und die Sperre beim Abschluss wieder freigeben. Verhalten bei Verbindungsabbruch, mehreren Browser-Tabs, Zeitüberschreitung und Neustart sowie die genaue Anzeige und der Datenumfang sind noch zu entwerfen und abzustimmen.
 
