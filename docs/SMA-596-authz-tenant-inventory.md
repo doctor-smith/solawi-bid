@@ -97,6 +97,12 @@ Für die registrierten Platzhalter gibt es keine fachliche Erfolgsbaseline.
 | Shares | Types, Offers, Subscriptions, Ownership Transfer, History und Import über gespeicherte Provider-, Subscription- und Zielbeziehungen. Persönliche Reads folgen dem Actor. #401–#403 decken Quellen und Ziele sowie Persistenz und Historie ab. |
 | Distribution Points | Zielorganisation aus Provider/Actor und gespeicherten Ressourcen. Update prüft Quell- und Zielorganisation. Die API-Regression prüft Cross-Context-Zugriff. |
 
+## Offene Laufzeitbefunde vom 29.11.2026
+
+- Die persönliche Shares-Seite übergibt Provider-/Organisations-IDs als `legal_entity` an `banking/fiscal-years/all`. Die Route erwartet dagegen Legal-Entity-IDs und prüft `READ_FISCAL_YEARS` in jedem zugehörigen Banking-Context. Das ist ein belegter ID-Fehler; die passende persönliche, auf die eigenen Anteile begrenzte Abfrage und ihre Berechtigungsgrenze sind noch zu klären. Der konkrete 404 im früheren Log ist damit nicht automatisch zugeordnet.
+- Die Banking-Seite ruft `users/query` mit einem Organisationsfilter auf, autorisiert wird jedoch gegen `MANAGE_USERS` im Header-Context. Ihr Profilabruf ohne Organisations-ID kann weitere zwischengespeicherte IDs enthalten. Die persönliche Shares-Seite nutzt ebenfalls einen ungebundenen Profilabruf. Konkrete 403-Ursachen sind ohne Actor, Kontext und Request-Zuordnung nicht belegt; Berechtigungen dürfen nicht pauschal gelockert werden.
+- Die Shares-Seite lädt Abholstellen unabhängig von einem Distribution-Leserecht. Die Route prüft `READ_DISTRIBUTION_POINTS` im Distribution-Context des Providers; die Distribution-Standardrolle `OWNER` hat laut Migration nicht automatisch dieses Einzelrecht. Ob dies den beobachteten 403 verursacht, ist nicht nachgewiesen. Fehlende Legal Entities können ein normaler Zustand sein; einzelne 404 sind noch nicht zugeordnet.
+
 ## Offene Owner- und Manager-Regeln
 
 | Entscheidung | Aktuelles Verhalten und Risiko | Optionen, Auswirkungen und Empfehlung |
@@ -139,10 +145,12 @@ liegen in den Backend-API- und DB-Suiten.
 Mit neu gebauten Images bestanden der Auktionsworkflow, vier Smoke-Tests
 sowie jeweils ein Regression- und ein Security-Test über
 `script/e2e-local.sh`. Der vollständige lokale Lauf einer früheren
-Änderungsfassung bestand 24 von 34 Tests. In der aktuellen Fassung
-scheitern die beiden gezielt geprüften Shares-Workflows weiterhin beim
-Öffnen der Anteilstypen. Der diagnostische Lauf hat den Klick am Schalter
-erfasst. Dessen Zustand blieb geschlossen. Der vollständige Lauf dieser
+Änderungsfassung bestand 24 von 34 Tests. Nach der Registrierung des fehlenden
+Frontend-Serializers und der Korrektur des Geschäftsjahre-Aufrufs auf der
+Organisations-Shares-Seite bestanden die unveränderten Mandats- und
+Eigentumsübertragungs-Workflows jeweils einzeln ohne Datenbank-Reset. Das
+Frontend-Image enthielt die lokalen Änderungen; das Backend-Image enthielt
+die spätere Serializer-Registrierung noch nicht. Der vollständige Lauf dieser
 Fassung steht aus. In der [CI für d76e95b9](https://github.com/doctor-smith/solawi-bid/actions/runs/46035678496)
 bestanden 32 von 34 Tests. Die fehlerhaften Workflows waren Auktion und
 Shares-Eigentumsübertragung. Der Smoke-Job wurde übersprungen.
