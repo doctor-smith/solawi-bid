@@ -59,6 +59,14 @@ fun <UserEnv> Routing.user(
                 Receive(GetUsers) * GetAllUsers * Respond<Users>{ transform() } runOn Base(call, environment)
             }
 
+            get("by-organization") {
+                ReceiveContextual<String> { parameters ->
+                    parameters["organization"] ?: throw PermissionException.AccessDenied
+                } *
+                    ReadUsersOfOrganization *
+                    Respond<Users> { transform() } runOn Base(call, environment)
+            }
+
             post("create") {
                 ReceiveContextual<CreateUser>() *
                     RequirePlatformUserManagement<CreateUser>("CREATE_USER") *

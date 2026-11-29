@@ -67,6 +67,7 @@ class BidApplicationRoutingTest {
             }
 
 
+            createCompletePersonalProfile(OWNER, data.accessToken, data.applicationsContextId)
             val application = data.applications.list.first { application -> application.name == "AUCTIONS" }
             val x = client.get("/setup/registered-app?app-id=${application.id}")
             println(x)

@@ -65,18 +65,21 @@ fun <ApplicationEnv> Routing.application(
                 patch("register") {
                     ReceiveContextual<RegisterForApplications>() *
                     personalApplicationAccess(personalApplicationSubscriptionRights) *
+                    RequireCompletePersonalProfile() *
                     RegisterForApplications() *
                     Respond<ApiApplications> { transform() } runOn Base(call, environment)
                 }
                 patch("trial") {
                     ReceiveContextual< StartTrialsOfApplications>() *
                     personalApplicationAccess(personalApplicationSubscriptionRights) *
+                    RequireCompletePersonalProfile() *
                     StartTrialsOfApplications() *
                     Respond<ApiApplications> { transform() } runOn Base(call, environment)
                 }
                 patch("subscribe") {
                     ReceiveContextual<SubscribeApplications>() *
                     personalApplicationAccess(personalApplicationSubscriptionRights) *
+                    RequireCompletePersonalProfile() *
                     SubscribeApplications() *
                     Respond<ApiApplications> { transform() } runOn Base(call, environment)
                 }
@@ -89,6 +92,7 @@ fun <ApplicationEnv> Routing.application(
                 // which is to be connected to the organization
                 post("connect-organization") {
                     ReceiveContextual<ConnectApplicationToOrganization>() *
+                    RequireCompletePersonalProfile() *
                     // Permissions / Ownership is checked during the following step !!
                     // Background:
                     // if the current user has not purchased the application,
@@ -111,18 +115,21 @@ fun <ApplicationEnv> Routing.application(
                     patch("register") {
                         ReceiveContextual<RegisterForModules>() *
                         personalApplicationAccess(personalApplicationSubscriptionRights) *
+                        RequireCompletePersonalProfile() *
                         RegisterForModules() *
                         Respond<ApiApplications>{ transform() } runOn Base(call, environment)
                     }
                     patch("trial") {
                         ReceiveContextual<StartTrialsOfModules>() *
                         personalApplicationAccess(personalApplicationSubscriptionRights) *
+                        RequireCompletePersonalProfile() *
                         StartTrialsOfModules() *
                         Respond<ApiApplications>{ transform() } runOn Base(call, environment)
                     }
                     patch("subscribe") {
                         ReceiveContextual<SubscribeModules>() *
                         personalApplicationAccess(personalApplicationSubscriptionRights) *
+                        RequireCompletePersonalProfile() *
                         SubscribeModules() *
                         Respond<ApiApplications>{ transform() } runOn Base(call, environment)
                     }

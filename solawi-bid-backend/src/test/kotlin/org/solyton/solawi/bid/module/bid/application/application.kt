@@ -10,6 +10,7 @@ import org.jetbrains.exposed.sql.transactions.transaction
 import org.solyton.solawi.bid.application.environment.setupEnvironment
 import org.solyton.solawi.bid.application.pipeline.*
 import org.solyton.solawi.bid.module.application.routing.application
+import org.solyton.solawi.bid.module.user.routing.user
 import org.solyton.solawi.bid.module.authentication.migrations.authenticationMigrations
 import org.solyton.solawi.bid.module.bid.routing.*
 import org.solyton.solawi.bid.module.bid.routing.migrations.bidRoutingMigrations
@@ -48,6 +49,7 @@ fun Application.bidTest() {
         application(environment) {
             authenticate("auth-jwt"){ it() }
         }
+        user(environment) { authenticate("auth-jwt") { it() } }
         sendBid(environment)
         bid(environment){
             this.it()

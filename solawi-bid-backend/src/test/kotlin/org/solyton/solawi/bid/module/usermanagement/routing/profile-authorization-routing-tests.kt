@@ -25,9 +25,12 @@ import org.solyton.solawi.bid.Api
 import org.solyton.solawi.bid.module.application.routing.findUserId
 import org.solyton.solawi.bid.module.testFramework.getTestContextIdByName
 import org.solyton.solawi.bid.module.testFramework.getTestToken
+import org.solyton.solawi.bid.module.user.data.api.Users
 import org.solyton.solawi.bid.module.user.data.api.userprofile.*
 import org.solyton.solawi.bid.module.user.repository.createUserProfile
 import org.solyton.solawi.bid.module.user.schema.AddressesTable
+import org.solyton.solawi.bid.module.user.schema.UserEntity
+import org.solyton.solawi.bid.module.user.schema.UserProfileEntity
 import org.solyton.solawi.bid.module.user.schema.UserProfilesTable
 import org.solyton.solawi.bid.module.values.Firstname
 import org.solyton.solawi.bid.module.values.Lastname
@@ -110,6 +113,37 @@ class ProfileAuthorizationRoutingTests {
     }
 
     @Api @Test
+    fun profileWithoutAddressCanBeCompletedOnce() = runBlocking {
+        val databaseUrl = isolatedDatabaseUrl()
+        testApplication {
+            environment { config = userManagementConfig(databaseUrl) }
+            val context = client.getTestContextIdByName("APPLICATION")
+            val token = client.getTestToken(PROFILE_OWNER)
+            val database = connect(databaseUrl)
+            val (owner, profileId) = transaction(database) {
+                val ownerId = findUserId(PROFILE_OWNER)
+                val profile = UserProfileEntity.new {
+                    user = UserEntity[ownerId]
+                    firstName = "Test"
+                    lastName = "Fixture"
+                    createdBy = ownerId
+                }
+                UserId(ownerId.toString()) to UserProfileId(profile.id.value.toString())
+            }
+            val address = CreateAddress("Test Fixture", null, "Street 1", "", "City", "Region", "12345", "DE")
+            val update = UpdateUserProfile(profileId, owner, Firstname("Test"), Lastname("Fixture"), null, null, null, emptyList(), address)
+            val accepted = client.profileRequest(HttpMethod.Patch, "update", token, context, update)
+            assertEquals(HttpStatusCode.OK, accepted.status)
+            val updated = assertIs<Result.Success<UserProfile>>(
+                Json.decodeFromString(ResultSerializer<UserProfile>(), accepted.bodyAsText())
+            ).data
+            assertEquals(address.recipientName, updated.addresses.single().recipientName)
+            assertEquals(true, updated.isComplete())
+            assertEquals(HttpStatusCode.Forbidden, client.profileRequest(HttpMethod.Patch, "update", token, context, update).status)
+        }
+    }
+
+    @Api @Test
     fun organizationProfileReadsUseStoredManagementScopeAndMembership() = runBlocking {
         val databaseUrl = isolatedDatabaseUrl()
         testApplication {
@@ -137,6 +171,43 @@ class ProfileAuthorizationRoutingTests {
             val mixed = request.copy(userIds = listOf(target, UUID.randomUUID().toString()))
             assertEquals(HttpStatusCode.Forbidden, client.profileRequest(HttpMethod.Patch, "read-by-ids", manager, headerContext, mixed).status)
             assertEquals(HttpStatusCode.Forbidden, client.profileRequest(HttpMethod.Patch, "read-by-ids", member, headerContext, request).status)
+        }
+    }
+
+    @Api @Test
+    fun organizationUserListReturnsOnlyStoredMembersToTheOrganizationManager() = runBlocking {
+        val databaseUrl = isolatedDatabaseUrl()
+        testApplication {
+            environment { config = userManagementConfig(databaseUrl) }
+            val unrelatedHeader = client.getTestContextIdByName("APPLICATION")
+            val manager = client.getTestToken(OTHER_USER)
+            val member = client.getTestToken(PROFILE_OWNER)
+            val (organizationId, foreignOrganizationId, expectedUsers) = transaction(connect(databaseUrl)) {
+                val managerId = findUserId(OTHER_USER)
+                val memberId = findUserId(PROFILE_OWNER)
+                val organization = createRootOrganization("Organization user list fixture", managerId)
+                val foreignOrganization = createRootOrganization("Foreign user list fixture", memberId)
+                UserOrganization.insert {
+                    it[userId] = memberId
+                    it[this.organizationId] = organization.id
+                }
+                Triple(organization.id.value, foreignOrganization.id.value, setOf(managerId.toString(), memberId.toString()))
+            }
+
+            suspend fun listUsers(token: String, organization: UUID) = client.get("users/by-organization") {
+                bearerAuth(token)
+                header(Header.CONTEXT, unrelatedHeader)
+                parameter("organization", organization.toString())
+            }
+
+            val accepted = listUsers(manager, organizationId)
+            assertEquals(HttpStatusCode.OK, accepted.status)
+            val users = assertIs<Result.Success<Users>>(
+                Json.decodeFromString(ResultSerializer<Users>(), accepted.bodyAsText())
+            ).data
+            assertEquals(expectedUsers, users.all.map { it.id }.toSet())
+            assertEquals(HttpStatusCode.Forbidden, listUsers(member, organizationId).status)
+            assertEquals(HttpStatusCode.Forbidden, listUsers(manager, foreignOrganizationId).status)
         }
     }
 

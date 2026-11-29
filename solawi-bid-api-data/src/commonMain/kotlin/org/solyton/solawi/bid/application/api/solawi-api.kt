@@ -261,6 +261,10 @@ val solawiApi by lazy {
                 key = GetUsers::class,
                 url = "users/all"
             )
+            get<ReadOrganizationUsers, Users>(
+                key = ReadOrganizationUsers::class,
+                url = "users/by-organization"
+            )
             patch<ChangePassword, User>(
                 key = ChangePassword::class,
                 url = "users/change-password"
