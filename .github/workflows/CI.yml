@@ -841,8 +841,6 @@ jobs:
         needs.determine-version.result == 'success'
       }}
     outputs:
-      frontend_domain: ${{ steps.collect-env-config.outputs.frontend_domain }}
-      backend_domain: ${{ steps.collect-env-config.outputs.backend_domain }}
       environment: ${{ steps.collect-env-config.outputs.environment }}
 
     steps:
@@ -897,6 +895,19 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Select smoke test URL
+        id: smoke-env-config
+        env:
+          DEPLOY_ENVIRONMENT: ${{ needs.deploy.outputs.environment }}
+        run: |
+          case "$DEPLOY_ENVIRONMENT" in
+            P) domain=solyton.org ;;
+            Q) domain=q.solyton.org ;;
+            D) domain=d.solyton.org ;;
+            *) echo "Invalid deployment environment for smoke tests" >&2; exit 1 ;;
+          esac
+          echo "E2E_BASE_URL=https://$domain" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
@@ -910,7 +921,6 @@ jobs:
       - name: Run smoke tests
         env:
           FRONTEND_IMAGE: ${{ needs.publish-images.outputs.frontend }}
-          E2E_BASE_URL: https://${{ needs.deploy.outputs.frontend_domain }}
           TEST_USER: ${{ vars.TEST_USER }}
           TEST_USER_PASSWORD: ${{ secrets[format('SMOKE_TEST_USER_PASSWORD_{0}', needs.deploy.outputs.environment)] }}
           PARALLEL_TESTS: false # ${{ vars.PARALLEL_E2E_TESTS }}

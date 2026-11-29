@@ -33,6 +33,35 @@ def load_yaml(path):
 
 
 class SecretHandoffTests(unittest.TestCase):
+    def test_smoke_domain_matches_deploy_and_rejects_invalid_environment(self):
+        jobs = load_yaml(CI)["jobs"]
+        deploy = next(step for step in jobs["deploy"]["steps"] if step.get("id") == "collect-env-config")
+        smoke = next(step for step in jobs["smoke-tests"]["steps"] if step.get("id") == "smoke-env-config")
+        run_smoke = next(step for step in jobs["smoke-tests"]["steps"] if step.get("name") == "Run smoke tests")
+        self.assertNotIn("E2E_BASE_URL", run_smoke.get("env", {}))
+        self.assertEqual(smoke["env"]["DEPLOY_ENVIRONMENT"], "${{ needs.deploy.outputs.environment }}")
+        with tempfile.TemporaryDirectory(dir=ROOT / "infrastructure/ansible/tests") as directory:
+            output = Path(directory) / "output"
+            for ref, expected in (("refs/tags/v1", "P"), ("refs/heads/main", "Q"), ("refs/heads/task", "D")):
+                with self.subTest(environment=expected):
+                    output.write_text("")
+                    env = os.environ | {"GITHUB_OUTPUT": str(output), "TEST_REF": ref}
+                    script = deploy["run"].replace("${{github.ref}}", "$TEST_REF")
+                    subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=ROOT, env=env, check=True)
+                    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                    self.assertEqual(values["environment"], expected)
+                    output.write_text("")
+                    env = os.environ | {"GITHUB_ENV": str(output), "DEPLOY_ENVIRONMENT": expected}
+                    subprocess.run(["bash", "-eo", "pipefail", "-c", smoke["run"]], cwd=ROOT, env=env, check=True)
+                    self.assertEqual(output.read_text().strip(), "E2E_BASE_URL=https://" + values["frontend_domain"])
+            for invalid in ("", "X", "d"):
+                with self.subTest(environment=invalid):
+                    output.write_text("")
+                    env = os.environ | {"GITHUB_ENV": str(output), "DEPLOY_ENVIRONMENT": invalid}
+                    result = subprocess.run(["bash", "-eo", "pipefail", "-c", smoke["run"]], cwd=ROOT, env=env, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(output.read_text(), "")
+
     def test_backup_environment_selection_is_forwarded_to_ansible(self):
         steps = load_yaml(BACKUP)["jobs"]["backup"]["steps"]
         collect = next(step for step in steps if step.get("id") == "collect-env-config")
