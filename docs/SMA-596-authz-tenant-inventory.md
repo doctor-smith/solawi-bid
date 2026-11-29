@@ -1,7 +1,8 @@
 # SMA-596 – Autorisierungsgrenzen und Regressionen
 
-Stand 27.11.2026. Die Integration in PR #379 steht auf `c65c904f`. Die
-Prüfmatrix erfasst zusätzlich den vorgeschlagenen Code bis `255c7d4a`.
+Stand 28.11.2026. Die Integration in PR #379 steht auf `c65c904f`. Die
+Prüfmatrix erfasst auch den Review-Stand `d76e95b9` und die nachfolgenden
+lokalen Änderungen auf dem Task-Branch.
 Die Ausgangsinventur vom 14.11. ist über die Git-Historie verfügbar.
 Der Stand der Abnahme und die privaten Detailbefunde stehen in Jira.
 [SMA-596](https://solawi-management.atlassian.net/browse/SMA-596)
@@ -26,10 +27,11 @@ Die Routen stehen in
 | Registrierte Route | Grenze und Datenpfad | Nachweis oder Restarbeit |
 | --- | --- | --- |
 | GET `users/all`, POST `users/query` | Bestehende Aufrufstellen verwenden das Benutzerverzeichnis persönlich und administrativ. Die Query-Route prüft `MANAGE_USERS`. | Sichtbarkeit je Aufrufstelle und autorisierte Zielmenge fachlich festlegen. |
+| GET `users/by-organization` | `ReadUsersOfOrganization` löst die gespeicherte Organisation auf, prüft die Mitgliedschaft des Actors und `MANAGE_USERS` in ihrem Context. Die Antwort enthält IDs, Benutzernamen und Status ihrer Mitglieder. | Shares nutzt diesen Abruf. Der API-Test prüft die genaue Ergebnismenge, einen abweichenden Header, ein Mitglied ohne Verwaltungsrecht und einen fremden Organisationskontext. |
 | POST `users/create` | `CREATE_USER` im serverseitig aufgelösten Plattform-Context `APPLICATION/MANAGEMENT/ORGANIZATION_MANAGEMENT` → `CreateNewUser` → `createUserEntity` → Benutzerzeile und Standardrollen. | Plattform-Positivfall und Organisations-Negativfall. Abgelehnte Anlage lässt Benutzer und Rollenzuordnungen unverändert. D-008 greift bei aktiven Konten. |
 | PATCH `users/update` | `UpdateUser` → JWT-Actor muss Zielkonto sein → bisherige Credentials prüfen → Benutzerzeile ändern. | SMA-612. Eigener Zugriff, fremdes Ziel, ungültiges JWT und falsches bisheriges Passwort sind geprüft. |
 | PATCH `users/change-password`, `users/update-username` | `UPDATE_USER` im serverseitig aufgelösten Plattform-Context → jeweilige Action → Benutzerzeile. | SMA-611 und administrativer Teil von SMA-612. Festes Plattformrecht, D-008, anonym abgewiesener Reset, und gespeicherte Credentials nach Ablehnung geprüft. Prüfung einer veröffentlichten Umgebung bleibt gesondert. |
-| PATCH `users/profiles/read-by-ids` | Eigene ID-Menge, Organisationsabruf oder `MANAGE_USERS` im bestehenden Verwaltungsaufruf. Beim Shares-Abruf bestimmt die gespeicherte Anbieterorganisation den Context und bindet Actor sowie alle Profilziele an ihre Mitgliedschaft. | Eigener Read, gültiger Organisationsabruf sowie fremde und gemischte Ziele sind geprüft. Der administrative Zielumfang für übrige Aufrufe bleibt Teil der Verzeichnisentscheidung. |
+| PATCH `users/profiles/read-by-ids` | Eigene ID-Menge, Organisationsabruf oder `MANAGE_USERS` im bestehenden Verwaltungsaufruf. Auf der Organisations- und Shares-Seite bestimmt die gespeicherte Organisation den Context und bindet Actor sowie alle Profilziele an ihre Mitgliedschaft. | Eigener Read, gültiger Organisationsabruf sowie fremde und gemischte Ziele sind geprüft. Der administrative Zielumfang für übrige Aufrufe bleibt Teil der Verzeichnisentscheidung. |
 | POST `users/profiles/create`, PATCH `users/profiles/update` | Eigener Actor oder `MANAGE_USERS` → Profil-Repository. Update bindet Profil-ID und Benutzer-ID sowie vorhandene Adressen an dasselbe Profil. | Eigener Create/Update. Abgelehnte Änderungen lassen Profile und Adressen unverändert. |
 | POST `users/profiles/import` | `ImportProfiles` prüft `MANAGE_USERS` und bei Organisationsimporten zusätzlich die gespeicherten Mitgliedschaften von Actor und allen Zielkonten. | Organisationsimport erzeugt keine fremden Konten. Wiederholungen erzeugen keine zusätzlichen Profile. Der Verwaltungspfad ohne angegebenen Organisationsbezug hält neue Konten ohne Passwort in `PENDING`. |
 | DELETE `users/profiles/delete` | Registrierter Platzhalter ohne fachliche Mutation. | Künftige Lösch- und Aufbewahrungsregel separat festlegen. |
@@ -43,8 +45,8 @@ Route-, Action- und Service-Dateien liegen im
 
 | Registrierte Route | Serverauflösung und Verarbeitung | Nachweis oder Restarbeit |
 | --- | --- | --- |
-| POST `auction/create` | `CreateAuction` klont die Auction-Policy des Actors, weist Rollen zu und setzt den gespeicherten Auction-Context. Die Organisation wird ggf. über `OrganizationApplicationContexts` verknüpft. | Bestehender Create-Positivfall. Vertragsentscheidung für persönliches und organisationsbezogenes Provisioning offen. |
-| GET `auction/all` | `ReadAllAuctions` filtert `Auctions` auf die Contexts, in denen der Actor `READ_AUCTION` hat. | Bestehende Listen- und Auction-Workflows. |
+| POST `auction/create` | Bei einer gebuchten Organisationsanwendung prüft `CreateAuction` die gespeicherte Zuordnung, Mitgliedschaft und `CREATE_AUCTION` exakt im Zielkontext. Die Auktion wird mit der Organisation verknüpft. Der Vorgang erhält die Rollen und Policy des gebuchten Contexts. | Der API-Test prüft die Anlage mit Fachrolle, die Ablehnung für eine fremde Buchung und die Persistenz der Auktionen, Zuordnungen und Rollen. Der Vertrag zur Anlage ohne Organisationsbuchung ist weiterhin offen. |
+| GET `auction/all` | `ReadAllAuctions` löst die Contexts mit effektivem `READ_AUCTION` für den JWT-Actor serverseitig auf und liest die zugehörigen Auktionen. | Der API-Test prüft die genaue Ergebnismenge mit einem abweichenden Context-Header. |
 | PATCH `auction/update` | Der Mutationsteil `updateAuctions` hat noch keine fachliche Implementierung. | Bei Implementierung jedes Update-Ziel auflösen und prüfen. |
 | PATCH `auction/configure` | Gespeicherter Quell- und Ziel-Context benötigen `UPDATE_AUCTION` → `configureAuction` → `Auctions`, Details und ggf. Context-Zuordnung. | Gemischte Rechte führen zur Ablehnung. Persistenz unverändert. |
 | DELETE `auction/delete` | Jedes gespeicherte Ziel benötigt `DELETE_AUCTION` → `deleteAuctions` → `Auctions`; akzeptierte Auctions bleiben gesperrt. | Gemischte Ziele abgewiesen. `AcceptedRounds` wird mit dem Auktion-Fremdschlüssel abgeglichen. |
@@ -121,12 +123,26 @@ Tenant-Invariante gehört in das Tenant-Kernmodell.
 
 ## Testnachweis
 
-Auf `255c7d4a` bestanden 137 Backend-API-, 119 Backend-Unit- und 716
-Datenbanktests sowie Detekt für Produktions- und Testquellen. Evoleq
-bestand 377 JVM- und 215 Browser-Tests, das API-Daten-Modul 2 JVM-Tests.
+Im IntelliJ-Checkout bestanden mit `-PignoreFailuresInTests=false` 138
+Backend-API-, 120 Backend-Unit- und 716 Datenbanktests sowie Detekt für
+Produktions- und Testquellen. Die Image-Builds führten außerdem die
+JVM- und JS-Tests von Evoleq und des API-Daten-Moduls aus. Auf dem früheren
+Prüfstand waren es bei Evoleq 377 JVM- und 215 Browser-Tests sowie im
+API-Daten-Modul 2 JVM-Tests.
 Der [Integrationslauf für c65c904f](https://github.com/doctor-smith/solawi-bid/actions/runs/45948799565)
 ist vollständig erfolgreich. Den E2E-Nachweis des geprüften Stands
 führt [Review-PR #404](https://github.com/doctor-smith/solawi-bid/pull/404). `regressionTest` und `securityTest` erfassen
 jetzt denselben gezielt klassifizierten HTTP-Regressionstest für die
 persönlichen SEPA-Mandate. Die Testfälle zur Context- und Datenbankisolation
 liegen in den Backend-API- und DB-Suiten.
+
+Mit neu gebauten Images bestanden der Auktionsworkflow, vier Smoke-Tests
+sowie jeweils ein Regression- und ein Security-Test über
+`script/e2e-local.sh`. Der vollständige lokale Lauf einer früheren
+Änderungsfassung bestand 24 von 34 Tests. In der aktuellen Fassung
+scheitern die beiden gezielt geprüften Shares-Workflows weiterhin beim
+Öffnen der Anteilstypen. Der diagnostische Lauf hat den Klick am Schalter
+erfasst. Dessen Zustand blieb geschlossen. Der vollständige Lauf dieser
+Fassung steht aus. In der [CI für d76e95b9](https://github.com/doctor-smith/solawi-bid/actions/runs/46035678496)
+bestanden 32 von 34 Tests. Die fehlerhaften Workflows waren Auktion und
+Shares-Eigentumsübertragung. Der Smoke-Job wurde übersprungen.
