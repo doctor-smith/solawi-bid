@@ -11,12 +11,14 @@ import org.junit.jupiter.api.Test
 import org.solyton.solawi.bid.module.banking.repository.createFiscalYear
 import org.solyton.solawi.bid.module.distribution.repository.createDistributionPoint
 import org.solyton.solawi.bid.module.permission.schema.ContextEntity
+import org.solyton.solawi.bid.module.shares.data.internal.ChangedBy
 import org.solyton.solawi.bid.module.shares.data.internal.ShareStatus
 import org.solyton.solawi.bid.module.shares.exception.ShareException
 import org.solyton.solawi.bid.module.shares.schema.PricingType
 import org.solyton.solawi.bid.module.shares.schema.ShareOfferEntity
 import org.solyton.solawi.bid.module.shares.schema.ShareStatusEntity
 import org.solyton.solawi.bid.module.shares.schema.ShareStatusTable
+import org.solyton.solawi.bid.module.shares.schema.ShareSubscriptionEntity
 import org.solyton.solawi.bid.module.shares.service.ShareToImport
 import org.solyton.solawi.bid.module.shares.service.importShareSubscriptions
 import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
@@ -262,6 +264,48 @@ class ShareOfferMySqlConcurrencyTest {
         }
     }
 
+    @Test
+    fun `rollover uses the offer year committed before it`() {
+        val fixture = fixture()
+        val subscription = existingSubscription(fixture)
+        transaction(database) {
+            requireNotNull(ShareSubscriptionEntity.findById(subscription)).status = statusEntity(ShareStatus.Subscribed)
+        }
+        val firstReady = CountDownLatch(1)
+        val finishFirst = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val first = pool.submit {
+                transaction(database) {
+                    updateShareOffer(fixture.offer, fixture.type, fixture.nextYear, 20.0, PricingType.FIXED, false, UUID_ZERO)
+                    firstReady.countDown()
+                    check(finishFirst.await(20, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(firstReady.await(20, TimeUnit.SECONDS))
+            val second = pool.submit {
+                secondStarted.countDown()
+                transaction(database) { rollover(subscription, fixture.offer, ChangedBy.PROVIDER, UUID_ZERO) }
+            }
+            assertTrue(secondStarted.await(20, TimeUnit.SECONDS))
+            assertFailsWith<TimeoutException> { second.get(500, TimeUnit.MILLISECONDS) }
+            finishFirst.countDown()
+            first.get(20, TimeUnit.SECONDS)
+            second.get(20, TimeUnit.SECONDS)
+            transaction(database) {
+                val offer = requireNotNull(ShareOfferEntity.findById(fixture.offer))
+                assertEquals(fixture.nextYear, offer.fiscalYear.id.value)
+                assertEquals(listOf(fixture.nextYear), offer.shareSubscriptions.map { it.fiscalYear.id.value })
+                assertEquals(ShareStatus.RollingOver, ShareStatus.from(requireNotNull(ShareSubscriptionEntity.findById(subscription)).status.name))
+            }
+        } finally {
+            finishFirst.countDown()
+            pool.shutdownNow()
+            assertTrue(pool.awaitTermination(20, TimeUnit.SECONDS))
+        }
+    }
+
     private fun org.jetbrains.exposed.sql.Transaction.reassign(subscription: UUID, fixture: Fixture) =
         updateShareSubscription(
             subscription, fixture.offer, fixture.profile, ShareStatus.PendingActivation, fixture.point,
@@ -276,7 +320,7 @@ class ShareOfferMySqlConcurrencyTest {
     }
 
     private fun fixture(): Fixture = transaction(database) {
-        listOf(ShareStatus.PendingActivation, ShareStatus.External).forEach { status ->
+        listOf(ShareStatus.PendingActivation, ShareStatus.External, ShareStatus.Subscribed, ShareStatus.RollingOver).forEach { status ->
             if (ShareStatusEntity.find { ShareStatusTable.name eq status.toString() }.empty()) {
                 createTestShareStatus(status)
             }
