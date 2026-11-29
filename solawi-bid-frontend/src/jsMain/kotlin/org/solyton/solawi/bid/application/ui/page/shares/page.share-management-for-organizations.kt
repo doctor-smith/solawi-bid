@@ -11,7 +11,6 @@ import org.evoleq.compose.layout.Horizontal
 import org.evoleq.compose.routing.navigate
 import org.evoleq.compose.style.data.device.DeviceType
 import org.evoleq.device.data.mediaType
-import org.evoleq.iql.dsl.query
 import org.evoleq.kotlinx.date.now
 import org.evoleq.language.Lang
 import org.evoleq.language.subComp
@@ -113,12 +112,13 @@ import org.solyton.solawi.bid.module.style.page.verticalPageStyle
 import org.solyton.solawi.bid.module.style.wrap.Wrap
 import org.solyton.solawi.bid.module.user.action.organization.readOrganizations
 import org.solyton.solawi.bid.module.user.action.user.readUserProfiles
-import org.solyton.solawi.bid.module.user.action.user.userQuery
+import org.solyton.solawi.bid.module.user.action.user.readOrganizationUsers
 import org.solyton.solawi.bid.module.user.component.dropdown.dropdownStyles
 import org.solyton.solawi.bid.module.user.data.UserApplication
 import org.solyton.solawi.bid.module.user.data.managed.id
 import org.solyton.solawi.bid.module.user.data.managedUsers
 import org.solyton.solawi.bid.module.user.data.organization.members
+import org.solyton.solawi.bid.module.user.data.reader.isGranted
 import org.solyton.solawi.bid.module.user.data.profile.UserProfile
 import org.solyton.solawi.bid.module.user.data.user
 import org.solyton.solawi.bid.module.user.data.user.organizations
@@ -188,22 +188,16 @@ fun ShareManagementForOrganizationsPage(storage: Storage<Application>, providerI
             userActions dispatch readOrganizations()
 
         }
-        launch {
-            userActions dispatch userQuery(query("user") {
-                select("user")
-                where{
-                    any("organizations") {
-                        p("id") eq providerId.value
-                    }
-                }
-            })
-        }
     }
-    if(organizationsStorage.read().isEmpty()) return
-    if(usersStorage.read().isEmpty()) return
+    val organization = organizationsStorage.read().search { it.organizationId == providerId.value }
+    val mayReadMembers = organization?.let { (userStorage * isGranted("MANAGE_USERS", it.contextId)).read() } == true
+    LaunchedEffect(providerId, mayReadMembers) {
+        if (mayReadMembers) userActions dispatch readOrganizationUsers(providerId.value)
+    }
+    if (organization == null || usersStorage.read().isEmpty()) return
     LaunchedEffect(usersStorage.read()) {
         launch {
-            userActions dispatch readUserProfiles(memberStorage.read().map { it.memberId }, organizationId = providerId.value)
+            if (mayReadMembers) userActions dispatch readUserProfiles(memberStorage.read().map { it.memberId }, organizationId = providerId.value)
         }
     }
 
@@ -829,7 +823,7 @@ fun ShareSubscriptionManagement(
     val memberStorage = organizationStorage * members
     val usersStorage = userStorage * managedUsers
     val currentUserId = usersStorage * FirstBy { it.username == (userStorage * user * username).read() } * id
-    val membersAsUsers = usersStorage * Filter { it.username in (memberStorage.read().map { m -> m.username }) }
+    val membersAsUsers = usersStorage * Filter { user -> memberStorage.read().any { it.memberId == user.id } }
 
     Wrap(
         style = { cardStyle() },

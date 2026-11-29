@@ -71,11 +71,13 @@ import org.solyton.solawi.bid.module.application.i18n.ApplicationComponent
 import org.solyton.solawi.bid.module.application.i18n.application
 import org.solyton.solawi.bid.module.application.i18n.module
 import org.solyton.solawi.bid.module.banking.action.READ_BANK_ACCOUNTS
-import org.solyton.solawi.bid.module.banking.action.READ_FISCAL_YEARS
 import org.solyton.solawi.bid.module.banking.action.readBankAccounts
 import org.solyton.solawi.bid.module.banking.action.readFiscalYears
 import org.solyton.solawi.bid.module.banking.data.application.BankingApplication
 import org.solyton.solawi.bid.module.banking.data.application.fiscalYears
+import org.solyton.solawi.bid.module.banking.data.bankingApplicationActions
+import org.solyton.solawi.bid.module.banking.action.readPersonalLegalEntity
+import org.solyton.solawi.bid.module.banking.data.application.legalEntity
 import org.solyton.solawi.bid.module.banking.data.bankaccount.BankAccount
 import org.solyton.solawi.bid.module.banking.data.mappings.BankingMappings
 import org.solyton.solawi.bid.module.banking.permissions.BankAccounts
@@ -120,7 +122,6 @@ import org.solyton.solawi.bid.module.user.action.organization.READ_ORGANIZATIONS
 import org.solyton.solawi.bid.module.user.action.organization.readOrganizations
 import org.solyton.solawi.bid.module.user.action.permission.readUserPermissionsAction
 import org.solyton.solawi.bid.module.user.action.user.GET_USERS
-import org.solyton.solawi.bid.module.user.action.user.READ_USER_PROFILES
 import org.solyton.solawi.bid.module.user.action.user.getUsers
 import org.solyton.solawi.bid.module.user.action.user.readUserProfiles
 import org.solyton.solawi.bid.module.user.component.modal.showImportMembersToOrganizationModal
@@ -257,31 +258,58 @@ fun OrganizationPage(applicationStorage: Storage<Application>, organizationId: S
 
         // Determine which applications are available to the organization
         val usesShareManagement = connectedApplications.read().any { it.name in setOf("SHARE_MANAGEMENT", "AUCTIONS", ) }
-        val usesBankingApplication = connectedApplications.read().any { it.name in setOf("BANKING","AUCTIONS", "SHARE_MANAGEMENT") }
-        val usesDistributionManagement = connectedApplications.read().any { it.name in setOf("DISTRIBUTION","AUCTIONS", "SHARE_MANAGEMENT") }
-        // val usesAuctions = connectedApplications.read().any { it.name == "AUCTIONS" }
+        val bankingContext = applicationContextMap.read()["BANKING"]
+        val distributionContext = applicationContextMap.read()["DISTRIBUTION"]
+        val bankingPermissions = BankingPermissions(
+            usesBankingApplication = bankingContext != null,
+            hasPermissionToReadBankAccounts = bankingContext?.let {
+                (userModuleStorage * isGranted(BankAccounts.Rights.READ_BANK_ACCOUNTS, it)).read()
+            } == true
+        )
+        val mayReadDistributionPoints = distributionContext?.let {
+            (userModuleStorage * isGranted("READ_DISTRIBUTION_POINTS", it)).read()
+        } == true
 
-        val hasPermissionToReadBankAccounts = usesBankingApplication && (userModuleStorage * isGranted(BankAccounts.Rights.READ_BANK_ACCOUNTS, applicationContextMap.read()["BANKING"]!!)).read()
+        val mayReadProfiles = Read(organization) map {
+            (userModuleStorage * isGranted("MANAGE_USERS", it.contextId)).read()
+        }
+        val memberIds = Read(members) map { members -> members.map { it.memberId } }
+        val managedUserIds = Read(userModuleStorage * managedUsers) map { users -> users.map { it.id } }
+        LaunchedEffectOnSource(memberIds, managedUserIds, mayReadProfiles) {
+            if (mayReadProfiles.emit() && memberIds.emit().isNotEmpty()) {
+                (userModuleStorage * userActions).dispatch(readUserProfiles(memberIds.emit(), organizationId = organizationId))
+            }
+        }
 
-
-        LaunchedEffectOnSource(Read(userModuleStorage * managedUsers) map {users -> users.map{it.username}} ) {
+        LaunchedEffectOnSource(Read(userModuleStorage * managedUsers) map { users -> users.map { it.username } }) {
             applicationStorage.runProcesses(scope, *basicDataActions())
         }
 
-        // Now load special data based on which applications are used
-        LaunchedEffectOnSource(connectedApplications) {
+        // Load only application data for which the organization has a context and the actor has the right.
+        LaunchedEffectOnSource(connectedApplications, { bankingPermissions }, { mayReadDistributionPoints }) {
             applicationStorage.runProcesses(
                 scope,
-                *conditionalActions(
-                    organizationId,
-                    usesShareManagement,
-                    usesDistributionManagement,
-                    BankingPermissions(
-                        usesBankingApplication,
-                        hasPermissionToReadBankAccounts
-                    )
-                )
+                *conditionalActions(organizationId, usesShareManagement, mayReadDistributionPoints, bankingPermissions)
             )
+        }
+
+        val bankingActions = applicationStorage * bankingApplicationIso * bankingApplicationActions
+        val organizationLegalEntity = Read(applicationStorage * bankingApplicationIso * legalEntity) map {
+            it.legalEntityId.takeIf { _ -> it.partyId.value == organizationId }
+        }
+        val mayReadLegalEntity = bankingContext?.let {
+            (userModuleStorage * isGranted("READ_LEGAL_ENTITIES", it)).read()
+        } == true
+        val mayReadFiscalYears = bankingContext?.let {
+            (userModuleStorage * isGranted("READ_FISCAL_YEARS", it)).read()
+        } == true
+        LaunchedEffectOnSource({ organizationId }, { mayReadLegalEntity }) {
+            if (mayReadLegalEntity) {
+                bankingActions dispatch readPersonalLegalEntity(organizationId, onError = { _ -> { it } })
+            }
+        }
+        LaunchedEffectOnSource(organizationLegalEntity, { mayReadFiscalYears }) {
+            if (mayReadFiscalYears) organizationLegalEntity.emit()?.let { bankingActions dispatch readFiscalYears(it.value) }
         }
 
         val shareManagementStorage = applicationStorage * shareManagementIso
@@ -919,10 +947,6 @@ fun basicDataActions(
         userIso * getUsers(),
         GET_USERS,
     ),
-    ActionEnvelope(
-        userIso * readUserProfiles(emptyList()),
-        READ_USER_PROFILES,
-    ),
 )
 
 data class BankingPermissions(
@@ -943,11 +967,6 @@ fun conditionalActions(
         bankingApplicationIso * readBankAccounts(LegalEntityId(organizationId)),
         READ_BANK_ACCOUNTS,
         run = (bankingPermissions.usesBankingApplication || usesShareManagement) && bankingPermissions.hasPermissionToReadBankAccounts
-    ),
-    ActionEnvelope(
-        bankingApplicationIso * readFiscalYears(organizationId),
-        READ_FISCAL_YEARS,
-        run = bankingPermissions.usesBankingApplication || usesShareManagement
     ),
     ActionEnvelope(
         shareManagementIso * readShareOffers(organizationId),
@@ -1004,14 +1023,10 @@ fun dataActions(
             GET_USERS,
         ),
         ActionEnvelope(
-            userIso * readUserProfiles(emptyList()),
-            READ_USER_PROFILES,
+            run = usesShareManagement,
+            action = shareManagementIso * readShareOffers(organizationId),
+            id = READ_SHARE_OFFERS
         ).next(
-            ActionEnvelope(
-                shareManagementIso * readShareOffers(organizationId),
-                READ_SHARE_OFFERS,
-                run = usesShareManagement
-            ),
             ActionEnvelope(
                 shareManagementIso * readShareSubscriptions(organizationId),
                 READ_SHARE_SUBSCRIPTIONS,
