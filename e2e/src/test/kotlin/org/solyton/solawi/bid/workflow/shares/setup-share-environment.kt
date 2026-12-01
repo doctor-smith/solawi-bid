@@ -12,6 +12,7 @@ import org.solyton.solawi.bid.withInput
 import org.solyton.solawi.bid.workflow.banking.*
 import org.solyton.solawi.bid.workflow.distribution.SetupDistributionInput
 import org.solyton.solawi.bid.workflow.distribution.SetupDistributionWorkflow
+import org.solyton.solawi.bid.workflow.organization.ApplicationBookingConfig
 import org.solyton.solawi.bid.workflow.organization.CreateOrganizationInput
 import org.solyton.solawi.bid.workflow.organization.CreateOrganizationWorkflow
 import org.solyton.solawi.bid.workflow.user.CreateProfileInput
@@ -30,7 +31,8 @@ data class SetupShareEnvironmentInput(
     val shareTypeDescription: String = "E2E fixture share type",
     val offers: List<ShareOfferConfig>,
     val creditorBankAccount: CreditorBankAccountInput? = CreditorBankAccountInput(),
-    val debtorBankAccount: DebtorBankAccountInput? = DebtorBankAccountInput()
+    val debtorBankAccount: DebtorBankAccountInput? = DebtorBankAccountInput(),
+    val additionalApplications: List<ApplicationBookingConfig> = emptyList()
 )
 
 data class ShareEnvironmentSetupResult(
@@ -55,8 +57,9 @@ class SetupShareEnvironmentWorkflow(
             organizationName = input.organizationName
         )
 
-        val organization = run(CreateOrganizationWorkflow(this)) withInput CreateOrganizationInput(
-            organizationName = input.organizationName
+        val organizationInput = CreateOrganizationInput(input.organizationName)
+        val organization = run(CreateOrganizationWorkflow(this)) withInput organizationInput.copy(
+            appsToBook = organizationInput.appsToBook + input.additionalApplications
         )
 
         val banking = run(SetupBankingWorkflow(this)) withInput SetupBankingInput(
