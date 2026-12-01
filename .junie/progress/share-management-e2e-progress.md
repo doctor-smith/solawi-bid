@@ -806,3 +806,29 @@ re-derive history from git diffs alone.
 - Junie did not run browser E2E tests or touch the shared E2E instance. CSV browser
   download and the integrated-auction browser workflow remain assigned to the review
   agent; API-routing success does not establish those browser behaviors.
+
+## SMA-475 review return handoff 02 — 2026-12-01
+
+- Accepted `SMA-475-REVIEW-UEBERGABE-02` as Junie, Implementor. Review run on
+  `977a2772d09a6c134e57ddc9c20b5376f6aaa277` failed at CSV column `Bieter-ID` before
+  persisted writeback, status history, and repeated-export assertions were reached.
+- Root cause confirmed in
+  `solawi-bid-frontend/src/jsMain/kotlin/org/solyton/solawi/bid/module/bid/action/export-bid-round-results-action.kt`:
+  its manual API-to-domain conversion dropped `bidderId`, even though the shared
+  `ApiBidRoundResults.toDomainType()` mapper preserves it.
+- Updated the action writer to call `toDomainType(true)`. Added an action-writer
+  regression test in
+  `solawi-bid-frontend/src/jsTest/kotlin/org/solyton/solawi/bid/module/bid/service/export-results-tests.kt`:
+  same-email results retain separate IDs in CSV, download is requested, and a
+  standalone result keeps the original CSV columns without an ID column.
+- Test-first evidence, command
+  `./gradlew :solawi-bid-frontend:jsBrowserTest --tests org.solyton.solawi.bid.module.bid.service.ExportResultsTests -PignoreFailuresInTests=false`:
+  after correcting the test fixture's missing serializer setup, it failed on the exact
+  expected/actual CSV difference (expected ID header and values; actual header and
+  rows omitted them). After the production fix, the same command passed: 3 tests,
+  0 skipped, 0 failures, 0 errors. XML report:
+  `solawi-bid-frontend/build/test-results/jsBrowserTest/TEST-org.solyton.solawi.bid.module.bid.service.ExportResultsTests.xml`.
+- `git diff --check` passed. No E2E browser rerun was performed; the review instance
+  requires coordination and the previous browser run did not verify persisted
+  writeback/history/repeated export. Those assertions remain the next review-agent
+  check. No database reset or shared-instance modification occurred.
