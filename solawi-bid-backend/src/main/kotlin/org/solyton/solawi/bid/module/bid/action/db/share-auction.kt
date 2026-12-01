@@ -159,7 +159,7 @@ internal fun Transaction.findShareBidder(auction: AuctionEntity, bid: Bid): Bidd
 internal fun Transaction.exportResults(auctionId: UUID, roundId: UUID, actor: UUID): BidRoundResults {
     val auction = lockAuction(auctionId)
     val round = readRound(roundId.toString(), auctionId.toString())
-    if (!isGranted(actor, auction.context.id.value, "Export Results")) throw PermissionException.AccessDenied
+    if (!isGranted(actor, auction.context.id.value, EXPORT_RESULTS_RIGHT)) throw PermissionException.AccessDenied
 
     val acceptedRound = AcceptedRoundEntity.find { AcceptedRoundsTable.auctionId eq auction.id }.singleOrNull()
     if (auction.shareResultsExported == null || acceptedRound?.round?.id != round.id) {

@@ -22,6 +22,8 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.and
 import java.util.*
 
+internal const val EXPORT_RESULTS_RIGHT = "EXPORT_RESULTS"
+
 @MathDsl
 val ExportResults = KlAction<Result<Contextual<ExportBidRound>>, Result<BidRoundResults>> {
     roundData -> DbAction {

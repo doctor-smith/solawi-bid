@@ -45,7 +45,7 @@ fun <BidEnv> Routing.round(
 
             patch("export-results") {
                 ReceiveContextual<ExportBidRound>() *
-                    IsGrantedInDerivedContext<ExportBidRound>("Export Results") { request ->
+                    IsGrantedInDerivedContext<ExportBidRound>(EXPORT_RESULTS_RIGHT) { request ->
                         readRound(request.data.roundId, request.data.auctionId).auction.context.id.value
                     } *
                     ExportResults * Respond { transform() } runOn Base(call, environment)

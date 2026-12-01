@@ -42,8 +42,11 @@ import org.solyton.solawi.bid.module.bid.schema.AuctionBiddersTable
 import org.solyton.solawi.bid.module.bid.schema.AuctionEntity
 import org.solyton.solawi.bid.module.bid.schema.BidderDetailsSolawiTuebingenEntity
 import org.solyton.solawi.bid.module.bid.schema.BidderDetailsSolawiTuebingenTable
+import org.solyton.solawi.bid.module.permission.action.db.isGranted
 import org.solyton.solawi.bid.module.permission.repository.*
 import org.solyton.solawi.bid.module.permission.schema.ContextEntity
+import org.solyton.solawi.bid.module.permission.schema.RightEntity
+import org.solyton.solawi.bid.module.permission.schema.RightsTable
 import org.solyton.solawi.bid.module.shares.application.SHARE_MANAGEMENT_APPLICATION_NAME
 import org.solyton.solawi.bid.module.shares.data.internal.ChangeReason
 import org.solyton.solawi.bid.module.shares.data.internal.ChangedBy
@@ -189,7 +192,10 @@ class ShareAuctionRoutingTests {
     fun csvAuctionExportsAcceptedResultsWithAuctionRightsAlone() = withAuction { client, db, fixture ->
         val auction = transaction(db) {
             val context = createRootContext("Standalone CSV")
-            grantRights(context, findUserId(EXPORT_ONLY), "IMPORT_BIDDERS", "UPDATE_AUCTION", "Export Results")
+            grantRights(context, findUserId(EXPORT_ONLY), "IMPORT_BIDDERS", "UPDATE_AUCTION", "EXPORT_RESULTS")
+            assertEquals(1L, RightEntity.find { RightsTable.name eq "EXPORT_RESULTS" }.count())
+            assertEquals(0L, RightEntity.find { RightsTable.name eq "Export Results" }.count())
+            assertEquals(true, isGranted(findUserId(EXPORT_ONLY), context.id.value, "EXPORT_RESULTS"))
             val auction = createAuction("Standalone CSV", DATE, contextId = context.id.value)
             val round = addRound(CreateRound(auction.id.value.toString()))
             round.state = RoundState.Started.toString()
@@ -251,12 +257,12 @@ class ShareAuctionRoutingTests {
                 createdBy = manager
             }
         }
-        grantRights(context, manager, "IMPORT_BIDDERS", "UPDATE_AUCTION", "Export Results")
+        grantRights(context, manager, "IMPORT_BIDDERS", "UPDATE_AUCTION", "EXPORT_RESULTS")
         grantRights(organization.context, manager, "READ_ORGANIZATION")
         grantRights(sharesContext, manager, "MANAGE_SHARES")
         grantRights(sharesContext, observer, "MANAGE_SHARES")
         grantRights(context, observer, "READ_AUCTION")
-        grantRights(context, exportOnly, "Export Results")
+        grantRights(context, exportOnly, "EXPORT_RESULTS")
         for (status in listOf(
             ShareStatus.ClearedForAuction, ShareStatus.Subscribed, ShareStatus.PendingActivation, ShareStatus.RollingOver
         )) {
