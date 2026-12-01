@@ -836,7 +836,8 @@ re-derive history from git diffs alone.
 ## SMA-475 automatic writeback — 2026-12-01
 
 - Junie posted the implementation plan to Jira comment 11792. Automatic writeback
-  and the focused H2 error/recovery tests are implemented; review handoff remains open.
+  and the focused H2 error/recovery tests are implemented; review handoff is in
+  Jira comment 11793 (`SMA-475-IMPLEMENTIERUNG-UEBERGABE-05-edc0d429`).
 - The pre-existing routing-test assertions check prices, statuses and history immediately
   after acceptance and before export. The prior focused run failed at line 124.
 - Changes in `bid-round.kt` and `share-auction.kt` invoke the existing
@@ -861,3 +862,7 @@ re-derive history from git diffs alone.
   receives 100 + 25 = 125, both become `Subscribed` before any export, and export
   does not alter their snapshots or history. The same routing command then passed
   with 7 tests, 0 skipped, 0 failures and 0 errors; browser/MySQL proof remains open.
+- Fix commit `b35d420319c4930282f7bb006a7c9861f96ea5d2`, review target commit
+  `edc0d42910be024aecc953bc65783385d35927d4`. Next: the review agent verifies
+  writeback for bidders and non-bidders before export and the CSV-only browser flow;
+  coordinate any independent MySQL check and avoid shared-instance interference.
