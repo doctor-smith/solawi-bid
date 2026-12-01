@@ -62,8 +62,17 @@ class AuctionRound(private val page: Page) : TestComponent(
         return SendAuctionBidPage(bidPage)
     }
 
+    fun stopAndDownloadCsv(evidenceFile: Path?): String =
+        page.captureRoundCsv("Stopped round", evidenceFile) {
+            stateButton("^(Started|Gestartet)$").click()
+        }
+
     fun finishAndAccept() {
         stateButton("^(Started|Gestartet)$").click()
+        evaluateAndAccept()
+    }
+
+    fun evaluateAndAccept() {
         stateButton("^(Stopped|Beendet)$").click()
         stateButton("^(Evaluated|Ausgewertet)$").click()
         val accept = stateButton("^(Accept|Annehmen)$")
@@ -80,14 +89,18 @@ class CompletedAuctionRounds(private val page: Page) : TestComponent(
         val export = locator.locator("xpath=ancestor::*[.//button[.//*[contains(@class, 'fa-download')]]][1]")
             .locator("button:has(.fa-download)")
         assertThat(export).isEnabled()
-        val download = page.waitForDownload {
-            val response = page.waitForApi(solawiApi, ExportBidRound::class) { export.click() }
-            println("Completed-round CSV export: HTTP ${response.status()}")
-        }
-        evidenceFile?.let {
-            download.saveAs(it)
-            println("Downloaded CSV evidence: $it")
-        }
-        return Files.readString(download.path())
+        return page.captureRoundCsv("Completed-round", evidenceFile) { export.click() }
     }
+}
+
+private fun Page.captureRoundCsv(label: String, evidenceFile: Path?, trigger: () -> Unit): String {
+    val download = waitForDownload {
+        val response = waitForApi(solawiApi, ExportBidRound::class, action = trigger)
+        println("$label CSV export: HTTP ${response.status()}")
+    }
+    evidenceFile?.let {
+        download.saveAs(it)
+        println("$label CSV evidence: $it")
+    }
+    return Files.readString(download.path())
 }
