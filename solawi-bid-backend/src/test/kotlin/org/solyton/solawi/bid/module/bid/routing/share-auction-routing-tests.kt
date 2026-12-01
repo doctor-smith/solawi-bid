@@ -108,7 +108,7 @@ class ShareAuctionRoutingTests {
             subscriptions()
         }
         assertEquals(amounts, fixture.ownSubscriptions.map { after.getValue(it).price })
-        assertEquals(List(2) { ShareStatus.Subscribed.toString() }, fixture.ownSubscriptions.map { after.getValue(it).status })
+        assertEquals(List(2) { ShareStatus.Subscribed.value }, fixture.ownSubscriptions.map { after.getValue(it).status })
         assertEquals(before.getValue(fixture.foreignSubscription), after.getValue(fixture.foreignSubscription))
         assertEquals(exported, client.export(fixture).success<BidRoundResults>())
         transaction(db) {
@@ -266,7 +266,7 @@ class ShareAuctionRoutingTests {
         for (status in listOf(
             ShareStatus.ClearedForAuction, ShareStatus.Subscribed, ShareStatus.PendingActivation, ShareStatus.RollingOver
         )) {
-            ShareStatusEntity.new { name = status.toString(); description = name }
+            ShareStatusEntity.new { name = status.value; description = name }
         }
 
         val auction = createAuction("Integrated", DATE, contextId = context.id.value)
@@ -316,7 +316,7 @@ class ShareAuctionRoutingTests {
         }
     }
 
-    private fun status(status: ShareStatus) = ShareStatusEntity.find { ShareStatusTable.name eq status.toString() }.single()
+    private fun status(status: ShareStatus) = ShareStatusEntity.find { ShareStatusTable.name eq status.value }.single()
 
     private fun subscriptions() = ShareSubscriptionEntity.all().associate {
         it.id.value to Snapshot(it.pricePerShare, it.status.name, it.statusUpdatedAt, it.modifiedAt, it.modifiedBy)

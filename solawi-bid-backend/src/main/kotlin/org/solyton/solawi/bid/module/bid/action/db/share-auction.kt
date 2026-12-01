@@ -76,7 +76,7 @@ val ImportBiddersFromOrganization = KlAction { input: Result<Contextual<ImportBi
                 .where { ShareTypesTable.providerId eq organizationId }
                 .map { it[ShareOffersTable.id] }
             val subscriptions = ShareSubscriptionEntity.find { ShareSubscriptionsTable.shareOfferId inList offers }
-                .filter { it.status.name == ShareStatus.ClearedForAuction.toString() }
+                .filter { it.status.isEqualTo(ShareStatus.ClearedForAuction) }
             val added = subscriptions.filterNot { it.id in existing }.map { subscription ->
                 val bidderId = UUID.randomUUID()
                 val bidder = BidderEntity.new(bidderId) {
@@ -181,7 +181,7 @@ internal fun Transaction.exportResults(auctionId: UUID, roundId: UUID, actor: UU
         val updatedAt = DateTime.now()
         for (result in results.results) {
             val subscription = details.getValue(UUID.fromString(checkNotNull(result.bidderId))).requireSubscription()
-            val matchesSubscription = subscription.status.name == ShareStatus.ClearedForAuction.toString() &&
+            val matchesSubscription = subscription.status.isEqualTo(ShareStatus.ClearedForAuction) &&
                 subscription.numberOfShares == result.numberOfShares
             val validPrice = result.amount.isFinite() && result.amount >= 0.0
             if (!matchesSubscription || !validPrice) {
