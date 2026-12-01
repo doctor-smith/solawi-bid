@@ -17,13 +17,17 @@ import org.jetbrains.compose.web.css.px
 import org.jetbrains.compose.web.css.width
 import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Text
+import org.solyton.solawi.bid.application.data.Application
+import org.solyton.solawi.bid.application.data.transform.user.userIso
 import org.solyton.solawi.bid.module.bid.component.effect.TriggerExportOfBidRoundResults
 import org.solyton.solawi.bid.module.bid.data.BidApplication
 import org.solyton.solawi.bid.module.bid.data.auction.Auction
 import org.solyton.solawi.bid.module.bid.data.bidround.Round
 import org.solyton.solawi.bid.module.bid.data.deviceData
+import org.solyton.solawi.bid.module.control.button.DownloadButton
 import org.solyton.solawi.bid.module.control.button.FileExportButton
 import org.solyton.solawi.bid.module.style.button.buttonStyle
+import org.solyton.solawi.bid.module.user.data.reader.isGranted
 
 @Markup
 @Composable
@@ -80,4 +84,26 @@ fun ExportBidRoundResultsButton(
             round = round
         )
     }
+}
+
+
+@Markup
+@Composable
+@Suppress("FunctionName")
+internal fun CompletedRoundExportButton(
+    storage: Storage<Application>,
+    auctionContextId: String,
+    roundId: String,
+    device: Source<DeviceType>,
+    onExport: () -> Unit
+) {
+    val canExport = (storage * userIso * isGranted("EXPORT_RESULTS", auctionContextId)).emit()
+    DownloadButton(
+        color = Color.black,
+        texts = { "Ergebnisse Exportieren" },
+        deviceType = device,
+        isDisabled = !canExport,
+        dataId = "auction:completed-round:$roundId:file-export-button",
+        onClick = onExport
+    )
 }

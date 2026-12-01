@@ -37,6 +37,7 @@ import org.solyton.solawi.bid.module.bid.component.BidArrow
 import org.solyton.solawi.bid.module.bid.component.BidRoundEvaluationConfig
 import org.solyton.solawi.bid.module.bid.component.CurrentBidRound
 import org.solyton.solawi.bid.module.bid.component.button.AuctionsButton
+import org.solyton.solawi.bid.module.bid.component.button.CompletedRoundExportButton
 import org.solyton.solawi.bid.module.bid.component.button.CreateNewRoundButton
 import org.solyton.solawi.bid.module.bid.component.button.ImportBiddersButton
 import org.solyton.solawi.bid.module.bid.component.button.UpdateAuctionButton
@@ -56,7 +57,6 @@ import org.solyton.solawi.bid.module.bid.permission.BidRight
 import org.solyton.solawi.bid.module.bid.service.isNotGranted
 import org.solyton.solawi.bid.module.context.data.isEmpty
 import org.solyton.solawi.bid.module.control.button.CommentButton
-import org.solyton.solawi.bid.module.control.button.DownloadButton
 import org.solyton.solawi.bid.module.control.button.EvaluationButton
 import org.solyton.solawi.bid.module.control.button.HelpButton
 import org.solyton.solawi.bid.module.dialog.component.showDialogModal
@@ -461,8 +461,6 @@ fun AuctionPage(storage: Storage<Application>, auctionId: String) {
                             }
                             ActionsWrapper {
                                 val scope = rememberCoroutineScope()
-                                val isExportDisabled = (bidApplicationStorage * user.get).emit()
-                                    .isNotGranted(BidRight.BidRound.manage)
 
                                 // todo:i18n
                                 CommentButton(
@@ -478,13 +476,11 @@ fun AuctionPage(storage: Storage<Application>, auctionId: String) {
                                     )
                                 }
 
-                                // todo:i18n
-                                DownloadButton(
-                                    Color.black,
-                                    Color.transparent,
-                                    { "Ergebnisse Exportieren" },
-                                    bidApplicationStorage * deviceData * mediaType.get,
-                                    isExportDisabled
+                                CompletedRoundExportButton(
+                                    storage = storage,
+                                    auctionContextId = (bidApplicationStorage * auction * contextId.get).read(),
+                                    roundId = round.roundId,
+                                    device = bidApplicationStorage * deviceData * mediaType.get
                                 ) {
                                     TriggerExportOfBidRoundResults(
                                         storage = bidApplicationStorage,
