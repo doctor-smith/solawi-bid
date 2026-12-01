@@ -91,12 +91,12 @@ fun Transaction.changeRoundState(newState: ChangeRoundState): org.solyton.solawi
 val AcceptRound = KlAction<Result<Contextual<AcceptRound>>, Result<ApiAcceptedRound>> {
     roundState -> DbAction {
         database -> coroutineScope { roundState bindSuspend {contextual -> resultTransaction(database) {
-            acceptRound(contextual.data).toApiType()
+            acceptRound(contextual.data, contextual.userId).toApiType()
         } } } x database
     }
 }
 
-fun Transaction.acceptRound(acceptRound: AcceptRound): AcceptedRound {
+fun Transaction.acceptRound(acceptRound: AcceptRound, actor: UUID): AcceptedRound {
     val auction = lockAuction(UUID.fromString(acceptRound.auctionId))
 
     validateAuctionNotAccepted(auction)
@@ -112,6 +112,10 @@ fun Transaction.acceptRound(acceptRound: AcceptRound): AcceptedRound {
     val acceptedRound = AcceptedRoundEntity.new {
         this.auction = auction
         this.round = round
+    }
+
+    if (auction.shareResultsExported == false) {
+        writeShareResults(auction, round, actor)
     }
 
     return acceptedRound

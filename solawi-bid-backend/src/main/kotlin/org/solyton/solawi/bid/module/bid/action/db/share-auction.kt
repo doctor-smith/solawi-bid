@@ -166,42 +166,54 @@ internal fun Transaction.exportResults(auctionId: UUID, roundId: UUID, actor: UU
         return getResults(auctionId, roundId)
     }
 
+    return if (auction.shareResultsExported == false) {
+        writeShareResults(auction, round, actor)
+    } else {
+        val organizationId = requireShareWriteAccess(auction, actor)
+        val details = shareBidderDetails(auction, organizationId)
+        if (details.isEmpty()) throw BidRoundException.InvalidShareAuction("No share subscription results to export")
+        getResults(auction, round, includeEarlierRounds = true, details = details)
+    }
+}
+
+private fun Transaction.requireShareWriteAccess(auction: AuctionEntity, actor: UUID): UUID {
     val organizationId = organizationOf(auction)
     val sharesContext = contextIdOf(organizationId, SHARE_MANAGEMENT_APPLICATION_NAME)
     if (!isGrantedOneOf(actor, sharesContext, listOf(
             "UPDATE_SHARE_SUBSCRIPTIONS", "MANAGE_SHARE_SUBSCRIPTIONS", "MANAGE_SHARES"
         ))
     ) throw PermissionException.AccessDenied
+    return organizationId
+}
 
-    val exporting = auction.shareResultsExported == false
-    val details = shareBidderDetails(auction, organizationId, lockSubscriptions = exporting)
+internal fun Transaction.writeShareResults(auction: AuctionEntity, round: RoundEntity, actor: UUID): BidRoundResults {
+    val organizationId = requireShareWriteAccess(auction, actor)
+    val details = shareBidderDetails(auction, organizationId, lockSubscriptions = true)
     if (details.isEmpty()) throw BidRoundException.InvalidShareAuction("No share subscription results to export")
     val results = getResults(auction, round, includeEarlierRounds = true, details = details)
-    if (exporting) {
-        val updatedAt = DateTime.now()
-        for (result in results.results) {
-            val subscription = details.getValue(UUID.fromString(checkNotNull(result.bidderId))).requireSubscription()
-            val matchesSubscription = subscription.status.isEqualTo(ShareStatus.ClearedForAuction) &&
-                subscription.numberOfShares == result.numberOfShares
-            val validPrice = result.amount.isFinite() && result.amount >= 0.0
-            if (!matchesSubscription || !validPrice) {
-                throw BidRoundException.InvalidShareAuction("Subscription cannot accept this auction result")
-            }
-
-            next(
-                shareSubscriptionId = subscription.id.value,
-                nextState = ShareStatus.Subscribed,
-                reason = ChangeReason.SUBSCRIPTION_APPROVED,
-                changedBy = ChangedBy.PROVIDER,
-                modifier = actor,
-                comment = "Auction ${auction.id.value}, round $roundId",
-                providerId = organizationId
-            )
-            subscription.pricePerShare = result.amount
-            subscription.modifiedAt = updatedAt
-            subscription.modifiedBy = actor
+    val updatedAt = DateTime.now()
+    for (result in results.results) {
+        val subscription = details.getValue(UUID.fromString(checkNotNull(result.bidderId))).requireSubscription()
+        val matchesSubscription = subscription.status.isEqualTo(ShareStatus.ClearedForAuction) &&
+            subscription.numberOfShares == result.numberOfShares
+        val validPrice = result.amount.isFinite() && result.amount >= 0.0
+        if (!matchesSubscription || !validPrice) {
+            throw BidRoundException.InvalidShareAuction("Subscription cannot accept this auction result")
         }
-        auction.shareResultsExported = true
+
+        next(
+            shareSubscriptionId = subscription.id.value,
+            nextState = ShareStatus.Subscribed,
+            reason = ChangeReason.SUBSCRIPTION_APPROVED,
+            changedBy = ChangedBy.PROVIDER,
+            modifier = actor,
+            comment = "Auction ${auction.id.value}, round ${round.id.value}",
+            providerId = organizationId
+        )
+        subscription.pricePerShare = result.amount
+        subscription.modifiedAt = updatedAt
+        subscription.modifiedBy = actor
     }
+    auction.shareResultsExported = true
     return results
 }

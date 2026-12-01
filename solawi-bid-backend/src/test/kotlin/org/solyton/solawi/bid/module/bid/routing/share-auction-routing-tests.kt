@@ -38,10 +38,13 @@ import org.solyton.solawi.bid.module.bid.action.db.createAuction
 import org.solyton.solawi.bid.module.bid.action.db.setAuctionDetails
 import org.solyton.solawi.bid.module.bid.data.api.*
 import org.solyton.solawi.bid.module.bid.data.values.AuctionId
+import org.solyton.solawi.bid.module.bid.schema.AcceptedRoundEntity
+import org.solyton.solawi.bid.module.bid.schema.AcceptedRoundsTable
 import org.solyton.solawi.bid.module.bid.schema.AuctionBiddersTable
 import org.solyton.solawi.bid.module.bid.schema.AuctionEntity
 import org.solyton.solawi.bid.module.bid.schema.BidderDetailsSolawiTuebingenEntity
 import org.solyton.solawi.bid.module.bid.schema.BidderDetailsSolawiTuebingenTable
+import org.solyton.solawi.bid.module.bid.schema.RoundEntity
 import org.solyton.solawi.bid.module.permission.action.db.isGranted
 import org.solyton.solawi.bid.module.permission.repository.*
 import org.solyton.solawi.bid.module.permission.schema.ContextEntity
@@ -118,7 +121,29 @@ class ShareAuctionRoutingTests {
         preview: BidResultsPreviewed
     ): AcceptedAuctionRound {
         val accepted = context.client.accept(preview.bids.imported.fixture).success<AcceptedRound>()
-        return AcceptedAuctionRound(preview, accepted)
+        val bids = preview.bids
+        val fixture = bids.imported.fixture
+        val afterAcceptance = transaction(context.database) {
+            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
+            ShareSubscriptionStatusHistoryEntry.all().forEach {
+                assertEquals(ShareStatus.ClearedForAuction.value, it.fromStatus?.name)
+                assertEquals(ShareStatus.Subscribed.value, it.toStatus.name)
+                assertEquals(ChangeReason.SUBSCRIPTION_APPROVED, it.reason)
+                assertEquals(ChangedBy.PROVIDER, it.changedBy)
+                assertEquals(findUserId(MANAGER), it.humanModifierId)
+            }
+            subscriptions()
+        }
+        assertEquals(bids.bids.map { it.amount }, fixture.ownSubscriptions.map { afterAcceptance.getValue(it).price })
+        assertEquals(
+            List(2) { ShareStatus.Subscribed.value },
+            fixture.ownSubscriptions.map { afterAcceptance.getValue(it).status }
+        )
+        assertEquals(
+            bids.before.getValue(fixture.foreignSubscription),
+            afterAcceptance.getValue(fixture.foreignSubscription)
+        )
+        return AcceptedAuctionRound(preview, accepted, afterAcceptance)
     }
 
     private suspend fun exportAcceptedResults(
@@ -152,6 +177,7 @@ class ShareAuctionRoutingTests {
             assertEquals(2, ShareSubscriptionStatusHistoryEntry.all().map { it.shareSubscription.id }.toSet().size)
             subscriptions()
         }
+        assertEquals(exported.accepted.afterAcceptance, after)
         assertEquals(bids.bids.map { it.amount }, fixture.ownSubscriptions.map { after.getValue(it).price })
         assertEquals(
             List(2) { ShareStatus.Subscribed.value },
@@ -191,7 +217,6 @@ class ShareAuctionRoutingTests {
     @Api @Test
     fun invalidMappingsStatusesAndPermissionsLeaveEverySubscriptionUnchanged() = withAuction { client, db, fixture ->
         val bidders = client.importShares(fixture).success<Auction>().bidderInfo.associateBy { it.shareSubscriptionId?.value }
-        client.accept(fixture).success<AcceptedRound>()
         val (first, second) = fixture.ownSubscriptions
         val secondBidder = UUID.fromString(bidders.getValue(second.toString()).id)
         fun mapSecondTo(id: UUID?) = transaction(db) {
@@ -200,12 +225,15 @@ class ShareAuctionRoutingTests {
         }
         suspend fun assertRejected(status: HttpStatusCode, token: String = fixture.token) {
             val (before, historyBefore) = transaction(db) { subscriptions() to ShareSubscriptionStatusHistoryEntry.count() }
-            val response = client.export(fixture, token)
+            val response = client.accept(fixture, token)
             assertEquals(status, response.status, response.bodyAsText())
             transaction(db) {
                 assertEquals(before, subscriptions())
                 assertEquals(historyBefore, ShareSubscriptionStatusHistoryEntry.count())
                 assertEquals(false, AuctionEntity[UUID.fromString(fixture.auction)].shareResultsExported)
+                assertEquals(0L, AcceptedRoundEntity.find {
+                    AcceptedRoundsTable.auctionId eq UUID.fromString(fixture.auction)
+                }.count())
             }
         }
 
@@ -216,10 +244,17 @@ class ShareAuctionRoutingTests {
         mapSecondTo(fixture.foreignSubscription)
         assertRejected(HttpStatusCode.Forbidden)
         mapSecondTo(second)
-        transaction(db) { ShareSubscriptionEntity[second].status = status(ShareStatus.PendingActivation) }
+        val lastBidderId = client.export(fixture).success<BidRoundResults>().results.last().bidderId
+        val lastSubscription = UUID.fromString(bidders.values.single { it.id == lastBidderId }.shareSubscriptionId!!.value)
+        transaction(db) { ShareSubscriptionEntity[lastSubscription].status = status(ShareStatus.PendingActivation) }
         assertRejected(HttpStatusCode.Conflict)
-        transaction(db) { ShareSubscriptionEntity[second].status = status(ShareStatus.ClearedForAuction) }
+        transaction(db) { ShareSubscriptionEntity[lastSubscription].status = status(ShareStatus.ClearedForAuction) }
         assertRejected(HttpStatusCode.Forbidden, fixture.observerToken)
+        transaction(db) {
+            val context = ContextEntity[UUID.fromString(fixture.context)]
+            grantRights(context, findUserId(EXPORT_ONLY), "UPDATE_AUCTION")
+            assertEquals(true, isGranted(findUserId(EXPORT_ONLY), context.id.value, "UPDATE_AUCTION"))
+        }
         assertRejected(HttpStatusCode.Forbidden, fixture.exportOnlyToken)
 
         transaction(db) {
@@ -234,6 +269,61 @@ class ShareAuctionRoutingTests {
             }
         }
         assertRejected(HttpStatusCode.Forbidden)
+    }
+
+    @Api @Test
+    fun acceptedLegacyAuctionIsRecoveredOnceByAuthorizedExport() = withAuction { client, db, fixture ->
+        client.importShares(fixture).success<Auction>()
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(MANAGER, fixture.link, 12.5)))
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(OBSERVER, fixture.link, 23.75)))
+        transaction(db) {
+            AcceptedRoundEntity.new {
+                auction = AuctionEntity[UUID.fromString(fixture.auction)]
+                round = RoundEntity[UUID.fromString(fixture.round)]
+            }
+        }
+        val before = transaction(db) { subscriptions() }
+        val denied = client.export(fixture, fixture.exportOnlyToken)
+        assertEquals(HttpStatusCode.Forbidden, denied.status, denied.bodyAsText())
+        transaction(db) {
+            assertEquals(before, subscriptions())
+            assertEquals(0L, ShareSubscriptionStatusHistoryEntry.count())
+            assertEquals(false, AuctionEntity[UUID.fromString(fixture.auction)].shareResultsExported)
+        }
+        val results = client.export(fixture).success<BidRoundResults>()
+        val after = transaction(db) {
+            assertEquals(true, AuctionEntity[UUID.fromString(fixture.auction)].shareResultsExported)
+            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
+            subscriptions()
+        }
+        assertEquals(listOf(12.5, 23.75), fixture.ownSubscriptions.map { after.getValue(it).price })
+        assertEquals(List(2) { ShareStatus.Subscribed.value }, fixture.ownSubscriptions.map { after.getValue(it).status })
+        assertEquals(results, client.export(fixture).success<BidRoundResults>())
+        transaction(db) {
+            assertEquals(after, subscriptions())
+            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
+        }
+    }
+
+    @Api @Test
+    fun acceptanceUsesLatestBidIncludingEarlierRounds() = withAuction { client, db, fixture ->
+        client.importShares(fixture).success<Auction>()
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(MANAGER, fixture.link, 12.5)))
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(OBSERVER, fixture.link, 23.75)))
+        val later = transaction(db) {
+            RoundEntity[UUID.fromString(fixture.round)].state = RoundState.Stopped.toString()
+            val round = addRound(CreateRound(fixture.auction))
+            round.state = RoundState.Started.toString()
+            fixture.copy(round = round.id.value.toString(), link = round.link)
+        }
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(OBSERVER, later.link, 30.0)))
+        client.accept(later).success<AcceptedRound>()
+        transaction(db) {
+            val after = subscriptions()
+            assertEquals(listOf(12.5, 30.0), fixture.ownSubscriptions.map { after.getValue(it).price })
+            assertEquals(List(2) { ShareStatus.Subscribed.value }, fixture.ownSubscriptions.map { after.getValue(it).status })
+            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
+        }
     }
 
     @Api @Test
@@ -375,8 +465,8 @@ class ShareAuctionRoutingTests {
         ImportBiddersFromOrganization(ProviderId(fixture.organization), AuctionId(fixture.auction))
     )
 
-    private suspend fun HttpClient.accept(fixture: Fixture) = call(
-        HttpMethod.Patch, "auction/accept-round", fixture, AcceptRound(fixture.auction, fixture.round)
+    private suspend fun HttpClient.accept(fixture: Fixture, token: String = fixture.token) = call(
+        HttpMethod.Patch, "auction/accept-round", fixture, AcceptRound(fixture.auction, fixture.round), token
     )
 
     private suspend fun HttpClient.export(fixture: Fixture, token: String = fixture.token) = call(
@@ -414,7 +504,9 @@ class ShareAuctionRoutingTests {
 
     private data class BidResultsPreviewed(val bids: BidsPlaced, val results: BidRoundResults)
 
-    private data class AcceptedAuctionRound(val preview: BidResultsPreviewed, val acceptance: AcceptedRound)
+    private data class AcceptedAuctionRound(
+        val preview: BidResultsPreviewed, val acceptance: AcceptedRound, val afterAcceptance: Map<UUID, Snapshot>
+    )
 
     private data class ExportedAuctionResults(val accepted: AcceptedAuctionRound, val results: BidRoundResults)
 

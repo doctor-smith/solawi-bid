@@ -832,3 +832,26 @@ re-derive history from git diffs alone.
   requires coordination and the previous browser run did not verify persisted
   writeback/history/repeated export. Those assertions remain the next review-agent
   check. No database reset or shared-instance modification occurred.
+
+## SMA-475 automatic writeback — 2026-12-01
+
+- Junie posted the implementation plan to Jira comment 11792. Automatic writeback
+  and the focused H2 error/recovery tests are implemented; review handoff remains open.
+- The pre-existing routing-test assertions check prices, statuses and history immediately
+  after acceptance and before export. The prior focused run failed at line 124.
+- Changes in `bid-round.kt` and `share-auction.kt` invoke the existing
+  validated share writeback with the accepting actor in the acceptance transaction;
+  the export path retains recovery for accepted legacy auctions.
+- User reported 13 GB free RAM and nearly full swap; `./gradlew --status` reported
+  two idle Gradle daemons. No parallel build was launched and no heap setting changed.
+- The targeted test after the fix passed (1 test); full focused routing run:
+  `./gradlew :solawi-bid-backend:apiTest --tests org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests -PignoreFailuresInTests=false`
+  passed with 6 tests, 0 skipped, 0 failures and 0 errors. XML evidence is
+  `solawi-bid-backend/build/test-results/apiTest/TEST-org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests.xml`.
+- H2 tests cover writeback before export, latest bids across rounds, duplicate/missing/
+  foreign mappings, invalid state and permissions with rollback, legacy recovery,
+  repeated imports/exports and CSV-only. Browser E2E and MySQL verification remain
+  open for review; the shared review instance has not been touched.
+- The first commit attempt was blocked by Detekt's `ReturnCount` in `exportResults`;
+  Junie restructured the return without changing behavior and reran the six routing
+  tests successfully before retrying the commit.
