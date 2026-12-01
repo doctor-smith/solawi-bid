@@ -6,6 +6,7 @@
 // lens generator. See below for more details.
 package org.solyton.solawi.bid.module.bid.data.bidround
 
+import org.evoleq.optics.Ignore
 import org.evoleq.optics.Lensify
 import org.evoleq.optics.ReadOnly
 import org.evoleq.optics.lens.Lens
@@ -24,7 +25,8 @@ import org.evoleq.optics.lens.Lens
     @ReadOnly val resultingUsername: String,
     @ReadOnly val resultingNumberOfShares: Int,
     @ReadOnly val resultingBidAmount: Double,
-    @ReadOnly val resultingHasPlacedBid: Boolean
+    @ReadOnly val resultingHasPlacedBid: Boolean,
+    @Ignore val bidderId: String? = null
 )
 
 /**

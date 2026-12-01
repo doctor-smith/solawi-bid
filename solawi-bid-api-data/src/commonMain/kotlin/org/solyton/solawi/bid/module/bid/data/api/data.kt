@@ -27,7 +27,8 @@ typealias ApiAcceptRound = AcceptRound
 data class Bid(
     val username: String,
     val link: String,
-    val amount: Double
+    val amount: Double,
+    val bidderId: String? = null
 )
 
 @Serializable
@@ -67,6 +68,7 @@ data class Bidder(
 data class BidderInfo(
     val id: String,
     val numberOfShares: Int,
+    val shareSubscriptionId: ShareSubscriptionId? = null,
 )
 
 @Serializable
@@ -206,7 +208,8 @@ data class BidResult(
     val numberOfShares: Int,
     val amount: Double,
     val hasPlacedBid: Boolean,
-    val round: Int = 0
+    val round: Int = 0,
+    val bidderId: String? = null
 )
 
 @Serializable

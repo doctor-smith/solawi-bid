@@ -16,7 +16,9 @@ import org.solyton.solawi.bid.module.bid.schema.AuctionEntity
 import org.solyton.solawi.bid.module.bid.schema.AuctionsTable
 import org.solyton.solawi.bid.module.bid.schema.BidRoundEntity
 import org.solyton.solawi.bid.module.bid.schema.BidRoundsTable
-import org.solyton.solawi.bid.module.bid.schema.BidderDetails
+import org.solyton.solawi.bid.module.bid.schema.BidderDetailsSolawiTuebingenEntity
+import org.solyton.solawi.bid.module.bid.schema.Round
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.and
 import java.util.*
 
@@ -24,9 +26,10 @@ import java.util.*
 val ExportResults = KlAction<Result<Contextual<ExportBidRound>>, Result<BidRoundResults>> {
     roundData -> DbAction {
         database -> coroutineScope { roundData bindSuspend {contextual -> resultTransaction(database) {
-            getResults(
+            exportResults(
                 UUID.fromString(contextual.data.auctionId),
-                UUID.fromString(contextual.data.roundId)
+                UUID.fromString(contextual.data.roundId),
+                contextual.userId
             )
         } } } x database
     }
@@ -57,65 +60,52 @@ val PreEvaluateBidRound = KlAction<Result<Contextual<PreEvaluateBidRound>>, Resu
 }
 
 
-fun Transaction.getResults(auctionId: UUID, roundId: UUID, includeEarlierRounds: Boolean = true):BidRoundResults {
-    // Collect auxiliary data
-    val auction = AuctionEntity.find {
-        AuctionsTable.id eq auctionId
-    }.firstOrNull()?: throw BidRoundException.NoSuchAuction
-
-    val selectedRound = readRound(roundId.toString(), auctionId.toString())
-    val bidderDetails = getBidderDetails(auction).map { it as BidderDetails.SolawiTuebingen }
-
-    // Compute results for those who have sent bids
-    val bidResults = when(includeEarlierRounds) {
-        false -> BidRoundEntity.find {
-            (BidRoundsTable.auction eq auction.id) and (BidRoundsTable.round eq selectedRound.id)
-        }
-        true -> BidRoundEntity.find {
-            (BidRoundsTable.auction eq auction.id) and
-                (BidRoundsTable.round inList auction.rounds.map { it.id })
-        }.groupBy { round -> round.bidder.username }
-         .map { it.value.maxBy {
-            round -> round.round.number
-        } }
-    }.map{
-        BidResult(
-            it.bidder.username,
-            bidderDetails.first { details -> details.bidder.username == it.bidder.username }.numberOfShares,
-            it.amount,
-            true,
-            it.round.number
-        )
+fun Transaction.getResults(auctionId: UUID, roundId: UUID, includeEarlierRounds: Boolean = true): BidRoundResults {
+    val auction = readAuction(auctionId)
+    val round = readRound(roundId.toString(), auctionId.toString())
+    val details = if (auction.shareResultsExported != null) {
+        shareBidderDetails(auction)
+    } else {
+        getBidderDetails(auction).associateBy { it.bidder.id.value }
     }
+    return getResults(auction, round, includeEarlierRounds, details)
+}
 
-    // Compute results for those who did not send bids
-    val defaultAmount = when(val auctionDetails = getAuctionDetails(auction)) {
+internal fun Transaction.getResults(
+    auction: AuctionEntity,
+    selectedRound: Round,
+    includeEarlierRounds: Boolean,
+    details: Map<UUID, BidderDetailsSolawiTuebingenEntity>
+): BidRoundResults {
+    val roundIds = if (includeEarlierRounds) {
+        auction.rounds.filter { it.number <= selectedRound.number }.map { it.id }
+    } else {
+        listOf(selectedRound.id)
+    }
+    val bids = BidRoundEntity.find {
+        (BidRoundsTable.auction eq auction.id) and (BidRoundsTable.round inList roundIds) and
+            (BidRoundsTable.bidder inList details.keys)
+    }.groupBy { it.bidder.id.value }.mapValues { (_, entries) -> entries.maxBy { it.round.number } }
+
+    val defaultAmount = when (val auctionDetails = getAuctionDetails(auction)) {
         is AuctionDetails.SolawiTuebingen -> auctionDetails.benchmark + auctionDetails.solidarityContribution
         is AuctionDetails.Empty -> 0.0
     }
 
-    val bidResultUsernames = bidResults.map{it.username}
-
-    val defaultBids = auction.bidders
-        .filter { bidder -> !bidResultUsernames.contains( bidder.username) }
-        .map {
-            BidResult(
-                it.username,
-                bidderDetails.first { details -> details.bidder.username == it.username }.numberOfShares,
-                //it.numberOfShares,
-                defaultAmount,
-                false
-            )
-        }
-
-    // Return combined results
-    return BidRoundResults(
-        roundId.toString(),
-        listOf(
-            *bidResults.toTypedArray(),
-            *defaultBids.toTypedArray()
+    return BidRoundResults(selectedRound.id.value.toString(), auction.bidders.map { bidder ->
+        val id = bidder.id.value
+        val detail = details[id] ?: throw BidRoundException.MissingBidderDetails
+        val bid = bids[id]
+        val integrated = auction.shareResultsExported != null
+        BidResult(
+            username = if (integrated) detail.requireSubscription().userProfile.user.username else bidder.username,
+            numberOfShares = detail.numberOfShares,
+            amount = bid?.amount ?: defaultAmount,
+            hasPlacedBid = bid != null,
+            round = bid?.round?.number ?: 0,
+            bidderId = id.toString().takeIf { integrated }
         )
-    )
+    })
 }
 
 fun Transaction.preEvaluateBidRound(auctionId: UUID, roundId: UUID): BidRoundPreEvaluation {

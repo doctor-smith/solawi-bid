@@ -9,7 +9,6 @@ import org.evoleq.math.MathDsl
 import org.evoleq.math.x
 import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.and
-import org.solyton.solawi.bid.module.bid.data.addBidInfo
 import org.solyton.solawi.bid.module.bid.data.api.ApiBidRound
 import org.solyton.solawi.bid.module.bid.data.api.Bid
 import org.solyton.solawi.bid.module.bid.data.api.RoundState
@@ -22,11 +21,8 @@ import org.solyton.solawi.bid.module.bid.schema.BidRound as BidRoundEntity
 val StoreBid: KlAction<Result<Bid>, Result<ApiBidRound>> = KlAction { bid: Result<Bid> ->  DbAction {
     database -> bid bindSuspend  {data -> resultTransaction(database) {
 
-    val bidder = Bidder.find { Bidders.username eq data.username }.firstOrNull()
-        ?: throw BidRoundException.UnregisteredBidder(data.username)
-
-    // todo query optimization
-    (storeBid(data).toApiType() x (getBidderDetails(bidder) as BidderDetails.SolawiTuebingen).numberOfShares).addBidInfo()
+        val stored = storeBid(data)
+        stored.toApiType().copy(numberOfShares = (getBidderDetails(stored.bidder) as BidderDetails.SolawiTuebingen).numberOfShares)
     } } x database
 } }
 
@@ -35,13 +31,19 @@ fun Transaction.storeBid(bid: Bid): BidRoundEntity {
     val round = Round.find { Rounds.link eq bid.link }.firstOrNull()
         ?: throw BidRoundException.LinkNotPresent(bid.link)
 
-    validateAuctionNotAccepted(round)
+    val auction = lockAuction(round.auction.id.value)
+    validateAuctionNotAccepted(auction)
 
-    val bidder = Bidder.find { Bidders.username eq bid.username }.firstOrNull()
-        ?: throw BidRoundException.UnregisteredBidder(bid.username)
-
-    if(round.auction.bidders.none { it.id.value == bidder.id.value })
-        throw BidRoundException.RegisteredBidderNotPartOfTheAuction(bid.username)
+    val bidder = if (auction.shareResultsExported != null) {
+        findShareBidder(auction, bid)
+    } else {
+        auction.bidders.firstOrNull { it.username.equals(bid.username, ignoreCase = true) }
+            ?: if (Bidder.find { Bidders.username eq bid.username }.empty()) {
+                throw BidRoundException.UnregisteredBidder(bid.username)
+            } else {
+                throw BidRoundException.RegisteredBidderNotPartOfTheAuction(bid.username)
+            }
+    }
 
 
     // validate round status
@@ -61,7 +63,7 @@ fun Transaction.storeBid(bid: Bid): BidRoundEntity {
     }
     else {
         BidRoundEntity.new{
-            auction = round.auction
+            this.auction = auction
             this.round = round
             amount = bid.amount
             this.bidder = bidder

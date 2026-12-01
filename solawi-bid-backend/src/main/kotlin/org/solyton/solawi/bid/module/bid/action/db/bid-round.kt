@@ -97,8 +97,7 @@ val AcceptRound = KlAction<Result<Contextual<AcceptRound>>, Result<ApiAcceptedRo
 }
 
 fun Transaction.acceptRound(acceptRound: AcceptRound): AcceptedRound {
-    val auction = AuctionEntity.find { Auctions.id eq UUID.fromString(acceptRound.auctionId) }.firstOrNull()
-        ?: throw BidRoundException.NoSuchAuction
+    val auction = lockAuction(UUID.fromString(acceptRound.auctionId))
 
     validateAuctionNotAccepted(auction)
 

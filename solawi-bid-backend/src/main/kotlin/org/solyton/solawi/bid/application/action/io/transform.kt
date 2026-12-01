@@ -33,6 +33,8 @@ fun Result.Failure.Exception.transform(): Pair<HttpStatusCode, Result.Failure.Me
         is AuthenticationException.InvalidOrExpiredToken -> HttpStatusCode.Unauthorized
 
         // BidRound
+        is BidRoundException.InvalidShareAuction,
+        is BidRoundException.AmbiguousBidder,
         is BidRoundException.RoundNotStarted -> HttpStatusCode.Conflict
         is BidRoundException.NoSuchRound,
         is BidRoundException.NoSuchRoundState,

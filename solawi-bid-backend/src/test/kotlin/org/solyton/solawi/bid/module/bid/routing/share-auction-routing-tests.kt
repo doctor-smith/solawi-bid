@@ -1,0 +1,364 @@
+package org.solyton.solawi.bid.module.bid.routing
+
+import com.typesafe.config.ConfigFactory
+import io.ktor.client.HttpClient
+import io.ktor.client.request.*
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.*
+import io.ktor.server.config.HoconApplicationConfig
+import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.LocalDateTime
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.evoleq.ktorx.headers.Header
+import org.evoleq.ktorx.result.Result
+import org.evoleq.ktorx.result.ResultSerializer
+import org.evoleq.uuid.UUID_ZERO
+import org.jetbrains.exposed.sql.Database
+import org.jetbrains.exposed.sql.SchemaUtils
+import org.jetbrains.exposed.sql.Transaction
+import org.jetbrains.exposed.sql.transactions.transaction
+import org.joda.time.DateTime
+import org.junit.jupiter.api.Test
+import org.solyton.solawi.bid.Api
+import org.solyton.solawi.bid.module.application.repository.createApplication
+import org.solyton.solawi.bid.module.application.repository.createLifecycleStage
+import org.solyton.solawi.bid.module.application.repository.createUserRoleContext
+import org.solyton.solawi.bid.module.application.routing.findUserId
+import org.solyton.solawi.bid.module.application.schema.ApplicationEntity
+import org.solyton.solawi.bid.module.application.schema.ApplicationsTable
+import org.solyton.solawi.bid.module.application.schema.OrganizationApplicationContextEntity
+import org.solyton.solawi.bid.module.banking.repository.createFiscalYear
+import org.solyton.solawi.bid.module.bid.action.db.addRound
+import org.solyton.solawi.bid.module.bid.action.db.createAuction
+import org.solyton.solawi.bid.module.bid.action.db.setAuctionDetails
+import org.solyton.solawi.bid.module.bid.data.api.*
+import org.solyton.solawi.bid.module.bid.data.values.AuctionId
+import org.solyton.solawi.bid.module.bid.schema.AuctionBiddersTable
+import org.solyton.solawi.bid.module.bid.schema.AuctionEntity
+import org.solyton.solawi.bid.module.bid.schema.BidderDetailsSolawiTuebingenEntity
+import org.solyton.solawi.bid.module.bid.schema.BidderDetailsSolawiTuebingenTable
+import org.solyton.solawi.bid.module.permission.repository.*
+import org.solyton.solawi.bid.module.permission.schema.ContextEntity
+import org.solyton.solawi.bid.module.shares.application.SHARE_MANAGEMENT_APPLICATION_NAME
+import org.solyton.solawi.bid.module.shares.data.internal.ChangeReason
+import org.solyton.solawi.bid.module.shares.data.internal.ChangedBy
+import org.solyton.solawi.bid.module.shares.data.internal.ShareStatus
+import org.solyton.solawi.bid.module.shares.repository.createShareOffer
+import org.solyton.solawi.bid.module.shares.repository.createShareType
+import org.solyton.solawi.bid.module.shares.schema.*
+import org.solyton.solawi.bid.module.testFramework.getTestToken
+import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
+import org.solyton.solawi.bid.module.user.schema.UserEntity
+import org.solyton.solawi.bid.module.user.schema.UserProfileEntity
+import org.solyton.solawi.bid.module.values.ProviderId
+import java.io.File
+import java.util.UUID
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+
+class ShareAuctionRoutingTests {
+    @Api @Test
+    fun sameNamesKeepDistinctResultsAndImportAndExportCanBeRepeated() = withAuction { client, db, fixture ->
+        val imported = client.importShares(fixture).success<Auction>().bidderInfo
+        assertEquals(2, imported.size)
+        val bySubscription = imported.associateBy { it.shareSubscriptionId?.value }
+        assertEquals(fixture.ownSubscriptions.map(UUID::toString).toSet(), bySubscription.keys)
+        coroutineScope {
+            val repeated = List(2) { async { client.importShares(fixture).success<Auction>().bidderInfo.toSet() } }
+            repeated.forEach { assertEquals(imported.toSet(), it.await()) }
+        }
+        transaction(db) {
+            assertEquals(2L, AuctionBiddersTable.select(AuctionBiddersTable.id)
+                .where { AuctionBiddersTable.auctionId eq UUID.fromString(fixture.auction) }.count())
+        }
+
+        val before = transaction(db) { subscriptions() }
+        val usernames = listOf(MANAGER, OBSERVER)
+        val amounts = listOf(12.5, 23.75)
+        for ((username, amount) in usernames.zip(amounts)) {
+            client.sendBid(Bid(username, fixture.link, amount)).let { assertIs<Result.Success<BidRound>>(it) }
+        }
+        val preview = client.export(fixture).success<BidRoundResults>()
+        assertEquals(before, transaction(db) { subscriptions() })
+        client.accept(fixture).success<AcceptedRound>()
+        val exported = coroutineScope {
+            val first = async { client.export(fixture).success<BidRoundResults>() }
+            val second = async { client.export(fixture).success<BidRoundResults>() }
+            first.await().also { assertEquals(it, second.await()) }
+        }
+        assertEquals(preview, exported)
+        assertEquals(amounts, usernames.map { username -> exported.results.single { it.username == username }.amount })
+        for ((id, amount) in fixture.ownSubscriptions.zip(amounts)) {
+            val bidder = bySubscription.getValue(id.toString())
+            assertEquals(amount, exported.results.single { it.bidderId == bidder.id }.amount)
+        }
+
+        val after = transaction(db) {
+            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
+            assertEquals(2, ShareSubscriptionStatusHistoryEntry.all().map { it.shareSubscription.id }.toSet().size)
+            subscriptions()
+        }
+        assertEquals(amounts, fixture.ownSubscriptions.map { after.getValue(it).price })
+        assertEquals(List(2) { ShareStatus.Subscribed.toString() }, fixture.ownSubscriptions.map { after.getValue(it).status })
+        assertEquals(before.getValue(fixture.foreignSubscription), after.getValue(fixture.foreignSubscription))
+        assertEquals(exported, client.export(fixture).success<BidRoundResults>())
+        transaction(db) {
+            assertEquals(after, subscriptions())
+            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
+        }
+    }
+
+    @Api @Test
+    fun twoSubscriptionsOfOneAccountRequireAnExplicitBidderId() = withAuction { client, db, fixture ->
+        val (first, second) = fixture.ownSubscriptions
+        transaction(db) { ShareSubscriptionEntity[second].userProfile = ShareSubscriptionEntity[first].userProfile }
+        val bidders = client.importShares(fixture).success<Auction>().bidderInfo
+        assertEquals(2, bidders.size)
+        val ambiguous = client.post("bid/send") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(Bid(MANAGER, fixture.link, 10.0)))
+        }
+        assertEquals(HttpStatusCode.Conflict, ambiguous.status)
+        for ((bidder, amount) in bidders.zip(listOf(12.5, 23.75))) {
+            assertIs<Result.Success<BidRound>>(client.sendBid(Bid(MANAGER, fixture.link, amount, bidder.id)))
+        }
+        client.accept(fixture).success<AcceptedRound>()
+        val results = client.export(fixture).success<BidRoundResults>().results
+        assertEquals(setOf(MANAGER), results.map { it.username }.toSet())
+        assertEquals(
+            bidders.map { it.id }.zip(listOf(12.5, 23.75)).toMap(),
+            results.associate { requireNotNull(it.bidderId) to it.amount }
+        )
+    }
+
+    @Api @Test
+    fun invalidMappingsStatusesAndPermissionsLeaveEverySubscriptionUnchanged() = withAuction { client, db, fixture ->
+        val bidders = client.importShares(fixture).success<Auction>().bidderInfo.associateBy { it.shareSubscriptionId?.value }
+        client.accept(fixture).success<AcceptedRound>()
+        val (first, second) = fixture.ownSubscriptions
+        val secondBidder = UUID.fromString(bidders.getValue(second.toString()).id)
+        fun mapSecondTo(id: UUID?) = transaction(db) {
+            BidderDetailsSolawiTuebingenEntity.find { BidderDetailsSolawiTuebingenTable.bidderId eq secondBidder }
+                .single().subscription = id?.let { ShareSubscriptionEntity[it] }
+        }
+        suspend fun assertRejected(status: HttpStatusCode, token: String = fixture.token) {
+            val (before, historyBefore) = transaction(db) { subscriptions() to ShareSubscriptionStatusHistoryEntry.count() }
+            val response = client.export(fixture, token)
+            assertEquals(status, response.status, response.bodyAsText())
+            transaction(db) {
+                assertEquals(before, subscriptions())
+                assertEquals(historyBefore, ShareSubscriptionStatusHistoryEntry.count())
+                assertEquals(false, AuctionEntity[UUID.fromString(fixture.auction)].shareResultsExported)
+            }
+        }
+
+        mapSecondTo(null)
+        assertRejected(HttpStatusCode.Conflict)
+        mapSecondTo(first)
+        assertRejected(HttpStatusCode.Conflict)
+        mapSecondTo(fixture.foreignSubscription)
+        assertRejected(HttpStatusCode.Forbidden)
+        mapSecondTo(second)
+        transaction(db) { ShareSubscriptionEntity[second].status = status(ShareStatus.PendingActivation) }
+        assertRejected(HttpStatusCode.Conflict)
+        transaction(db) { ShareSubscriptionEntity[second].status = status(ShareStatus.ClearedForAuction) }
+        assertRejected(HttpStatusCode.Forbidden, fixture.observerToken)
+        assertRejected(HttpStatusCode.Forbidden, fixture.exportOnlyToken)
+
+        transaction(db) {
+            val foreign = ShareSubscriptionEntity[fixture.foreignSubscription]
+            foreign.status = status(ShareStatus.RollingOver)
+            ShareSubscriptionStatusHistoryEntry.new {
+                shareSubscription = ShareSubscriptionEntity[second]
+                rollingOverFromShareSubscription = foreign
+                toStatus = status(ShareStatus.ClearedForAuction)
+                reason = ChangeReason.ROLLOVER
+                changedBy = ChangedBy.SYSTEM
+            }
+        }
+        assertRejected(HttpStatusCode.Forbidden)
+    }
+
+    @Api @Test
+    fun csvAuctionExportsAcceptedResultsWithAuctionRightsAlone() = withAuction { client, db, fixture ->
+        val auction = transaction(db) {
+            val context = createRootContext("Standalone CSV")
+            grantRights(context, findUserId(EXPORT_ONLY), "IMPORT_BIDDERS", "UPDATE_AUCTION", "Export Results")
+            val auction = createAuction("Standalone CSV", DATE, contextId = context.id.value)
+            val round = addRound(CreateRound(auction.id.value.toString()))
+            round.state = RoundState.Started.toString()
+            fixture.copy(
+                auction = auction.id.value.toString(), round = round.id.value.toString(), link = round.link,
+                context = context.id.value.toString(), token = fixture.exportOnlyToken
+            )
+        }
+        val before = transaction(db) { subscriptions() }
+        val import = ImportBidders(auction.auction, listOf(NewBidder("csv@example.test", 9, 3)))
+        client.call(HttpMethod.Post, "auction/bidder/import", auction, import).success<Auction>()
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid("csv@example.test", auction.link, 18.0)))
+        client.accept(auction).success<AcceptedRound>()
+        val result = client.export(auction).success<BidRoundResults>()
+        assertEquals(BidResult("csv@example.test", 3, 18.0, true, 1), result.results.single())
+        transaction(db) {
+            assertEquals(before, subscriptions())
+            assertEquals(0L, ShareSubscriptionStatusHistoryEntry.count())
+            assertNull(AuctionEntity[UUID.fromString(auction.auction)].shareResultsExported)
+        }
+    }
+
+    private fun withAuction(test: suspend (HttpClient, Database, Fixture) -> Unit) = runBlocking {
+        val url = "jdbc:h2:mem:share_auction_${UUID.randomUUID()};DB_CLOSE_DELAY=-1"
+        testApplication {
+            environment {
+                config = HoconApplicationConfig(ConfigFactory.parseString("database.url = \"$url\"")
+                    .withFallback(ConfigFactory.parseFile(File("src/test/resources/bid.api.test.conf"))).resolve())
+            }
+            val token = client.getTestToken(MANAGER)
+            val observerToken = client.getTestToken(OBSERVER)
+            val exportOnlyToken = client.getTestToken(EXPORT_ONLY)
+            val db = Database.connect(url, driver = "org.h2.Driver", user = "root", password = "")
+            val fixture = transaction(db) { seed(token, observerToken, exportOnlyToken) }
+            test(client, db, fixture)
+        }
+    }
+
+    private fun Transaction.seed(token: String, observerToken: String, exportOnlyToken: String): Fixture {
+        SchemaUtils.create(ShareSubscriptionStatusHistory)
+        val manager = findUserId(MANAGER)
+        val observer = findUserId(OBSERVER)
+        val exportOnly = findUserId(EXPORT_ONLY)
+        val organization = organization("Own provider")
+        val foreign = organization("Foreign provider")
+        val context = createRootContext("Integrated auction")
+        val sharesContext = createRootContext("Integrated shares")
+        val auctionApp = ApplicationEntity.find { ApplicationsTable.name eq "AUCTIONS" }.single()
+        val sharesApp = createApplication(
+            SHARE_MANAGEMENT_APPLICATION_NAME, "Fixture", UUID_ZERO, defaultContextId = sharesContext.id.value
+        )
+        val lifecycle = createLifecycleStage("SHARE_AUCTION_FIXTURE", "Fixture", manager)
+        for ((app, appContext) in listOf(auctionApp to context, sharesApp to sharesContext)) {
+            OrganizationApplicationContextEntity.new {
+                organizationId = organization.id.value
+                this.context = appContext
+                application = app
+                lifecycleStage = lifecycle
+                createdBy = manager
+            }
+        }
+        grantRights(context, manager, "IMPORT_BIDDERS", "UPDATE_AUCTION", "Export Results")
+        grantRights(organization.context, manager, "READ_ORGANIZATION")
+        grantRights(sharesContext, manager, "MANAGE_SHARES")
+        grantRights(sharesContext, observer, "MANAGE_SHARES")
+        grantRights(context, observer, "READ_AUCTION")
+        grantRights(context, exportOnly, "Export Results")
+        for (status in listOf(
+            ShareStatus.ClearedForAuction, ShareStatus.Subscribed, ShareStatus.PendingActivation, ShareStatus.RollingOver
+        )) {
+            ShareStatusEntity.new { name = status.toString(); description = name }
+        }
+
+        val auction = createAuction("Integrated", DATE, contextId = context.id.value)
+        setAuctionDetails(auction, AuctionDetails.SolawiTuebingen(20.0, 3.0, 2.0, 1000.0))
+        val round = addRound(CreateRound(auction.id.value.toString()))
+        round.state = RoundState.Started.toString()
+        val own = seedSubscriptions(organization.id.value, listOf(manager, observer))
+        val outside = seedSubscriptions(foreign.id.value, listOf(manager)).single()
+        return Fixture(
+            auction.id.value.toString(), round.id.value.toString(), round.link, context.id.value.toString(),
+            organization.id.value.toString(), own, outside, token, observerToken, exportOnlyToken
+        )
+    }
+
+    private fun Transaction.organization(name: String): OrganizationEntity {
+        val orgContext = createRootContext(name)
+        return OrganizationEntity.new { this.name = name; context = orgContext; createdBy = UUID_ZERO }
+    }
+
+    private fun Transaction.grantRights(context: ContextEntity, actor: UUID, vararg names: String) {
+        val role = createRole("share-auction-${UUID.randomUUID()}", "Fixture", UUID_ZERO)
+        (role of context).grant(*names.map { createRightIfNotExists(it, "Fixture", UUID_ZERO) }.toTypedArray())
+        createUserRoleContext(actor, role.name, context.id.value)
+    }
+
+    private fun Transaction.seedSubscriptions(providerId: UUID, users: List<UUID>): List<UUID> {
+        val start = DateTime.parse("2026-01-01")
+        val year = createFiscalYear(providerId, start, start.plusYears(1).minusDays(1), UUID_ZERO)
+        val type = createShareType(providerId, "Fixture Shares", "fixture", "Fixture", UUID_ZERO)
+        val offer = createShareOffer(type.id.value, year.id.value, null, PricingType.FLEXIBLE, false, UUID_ZERO)
+        val cleared = status(ShareStatus.ClearedForAuction)
+        return users.mapIndexed { index, userId ->
+            val profile = UserProfileEntity.new {
+                user = UserEntity[userId]
+                firstName = "Alex"
+                lastName = "Example"
+                createdBy = UUID_ZERO
+            }
+            ShareSubscriptionEntity.new {
+                shareOffer = offer
+                fiscalYear = year
+                userProfile = profile
+                numberOfShares = index + 1
+                status = cleared
+                createdBy = UUID_ZERO
+            }.id.value
+        }
+    }
+
+    private fun status(status: ShareStatus) = ShareStatusEntity.find { ShareStatusTable.name eq status.toString() }.single()
+
+    private fun subscriptions() = ShareSubscriptionEntity.all().associate {
+        it.id.value to Snapshot(it.pricePerShare, it.status.name, it.statusUpdatedAt, it.modifiedAt, it.modifiedBy)
+    }
+
+    private suspend fun HttpClient.importShares(fixture: Fixture) = call(
+        HttpMethod.Post, "auction/bidder/import-bidders-from-organization", fixture,
+        ImportBiddersFromOrganization(ProviderId(fixture.organization), AuctionId(fixture.auction))
+    )
+
+    private suspend fun HttpClient.accept(fixture: Fixture) = call(
+        HttpMethod.Patch, "auction/accept-round", fixture, AcceptRound(fixture.auction, fixture.round)
+    )
+
+    private suspend fun HttpClient.export(fixture: Fixture, token: String = fixture.token) = call(
+        HttpMethod.Patch, "round/export-results", fixture, ExportBidRound(fixture.round, fixture.auction), token
+    )
+
+    private suspend inline fun <reified T> HttpClient.call(
+        method: HttpMethod, path: String, fixture: Fixture, input: T, token: String = fixture.token
+    ) = request(path) {
+        this.method = method
+        bearerAuth(token)
+        header(Header.CONTEXT, fixture.context)
+        contentType(ContentType.Application.Json)
+        setBody(Json.encodeToString(input))
+    }
+
+    private suspend inline fun <reified T : Any> HttpResponse.success(): T {
+        val body = bodyAsText()
+        assertEquals(HttpStatusCode.OK, status, body)
+        return assertIs<Result.Success<T>>(Json.decodeFromString(ResultSerializer<T>(), body)).data
+    }
+
+    private data class Snapshot(
+        val price: Double?, val status: String, val statusUpdated: DateTime, val modifiedAt: DateTime?, val modifiedBy: UUID?
+    )
+
+    private data class Fixture(
+        val auction: String, val round: String, val link: String, val context: String, val organization: String,
+        val ownSubscriptions: List<UUID>, val foreignSubscription: UUID,
+        val token: String, val observerToken: String, val exportOnlyToken: String
+    )
+
+    private companion object {
+        const val MANAGER = "auction.manager@solyton.org"
+        const val OBSERVER = "owner@solyton.org"
+        const val EXPORT_ONLY = "user@solyton.org"
+        val DATE = LocalDateTime(2026, 11, 27, 9, 0)
+    }
+}

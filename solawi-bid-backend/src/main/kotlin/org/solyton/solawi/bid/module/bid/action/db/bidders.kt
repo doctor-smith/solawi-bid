@@ -12,6 +12,7 @@ import org.evoleq.math.x
 import org.evoleq.uuid.UUID_ZERO
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.like
 import org.solyton.solawi.bid.module.bid.data.api.*
 import org.solyton.solawi.bid.module.bid.data.toApiType
@@ -20,11 +21,6 @@ import org.solyton.solawi.bid.module.bid.schema.*
 import org.solyton.solawi.bid.module.bid.schema.Auction
 import org.solyton.solawi.bid.module.bid.schema.Auctions
 import org.solyton.solawi.bid.module.bid.schema.Bidder
-import org.solyton.solawi.bid.module.shares.data.internal.ShareStatus
-import org.solyton.solawi.bid.module.shares.schema.*
-import org.solyton.solawi.bid.module.user.exception.OrganizationException
-import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
-import org.solyton.solawi.bid.module.user.schema.OrganizationsTable
 import java.util.*
 
 @MathDsl
@@ -34,63 +30,19 @@ val ImportBidders = KlAction{bidders: Result<Contextual<ImportBidders>> -> DbAct
             val auction = importBidders(auctionId = UUID.fromString(it.data.auctionId), it.data.bidders)
             val auctionDetails = getAuctionDetails(auction)
             auction.toApiType().copy(
-                bidderInfo = getBidderDetails(it.data.bidders).map{det -> det.toBidderInfo()},
+                bidderInfo = getBidderDetails(auction).map{det -> det.toBidderInfo()},
                 auctionDetails = auctionDetails
             )
         }
     } x database
 }}
 
-@MathDsl
-val ImportBiddersFromOrganization = KlAction{result: Result<Contextual<ImportBiddersFromOrganization>> -> DbAction {
-    database: Database -> result bindSuspend  { contextual ->
-        val auctionId = UUID.fromString(contextual.data.auctionId.value)
-        val organizationId = UUID.fromString(contextual.data.organizationId.value)
-        resultTransaction(database) {
-            // get all members in organization having subscriptions which are cleared for auction
-            val organization = OrganizationEntity.find {
-                OrganizationsTable.id eq organizationId
-            }.firstOrNull()?: throw OrganizationException.NoSuchOrganization(organizationId.toString())
-            val members = organization.members.toList()
-
-            val shareTypes = ShareTypeEntity.find {
-                ShareTypesTable.providerId eq organizationId
-            }.toList()
-
-            val shareOffers = ShareOfferEntity.find {
-                ShareOffersTable.shareTypeId inList shareTypes.map { it.id }
-            }
-
-            val subscriptions = ShareSubscriptionEntity.find {
-                ShareSubscriptionsTable.shareOfferId inList shareOffers.map { it.id }
-            }.filter { shareSubscription ->
-                ShareStatus.from(shareSubscription.status.name) == ShareStatus.ClearedForAuction
-            }
-
-            val bidders = subscriptions.map { shareSubscription ->
-                NewBidder(
-                    username = shareSubscription.userProfile.user.username,
-                    weblingId = 0,
-                    numberOfShares = shareSubscription.numberOfShares
-                )
-            }
-
-
-            val auction = importBidders(
-                auctionId = auctionId,
-                newBidders = bidders
-             )
-            val auctionDetails = getAuctionDetails(auction)
-            auction.toApiType().copy(auctionDetails = auctionDetails)
-        }
-    } x database
-}}
-
 fun Transaction.importBidders(auctionId: UUID, newBidders: List<NewBidder>): AuctionEntity {
-    val auction = AuctionEntity.find { Auctions.id eq auctionId }.firstOrNull()
-        ?: throw BidRoundException.NoSuchAuction
-
+    val auction = lockAuction(auctionId)
     validateAuctionNotAccepted(auction)
+    if (auction.shareResultsExported != null || newBidders.any { it.username.startsWith(SHARE_BIDDER_PREFIX, ignoreCase = true) }) {
+        throw BidRoundException.InvalidShareAuction("CSV bidders cannot replace integrated share bidders")
+    }
 
     // There are four kinds of bidders to consider
     // 1. Bidders to add
@@ -122,10 +74,12 @@ fun Transaction.importBidders(auctionId: UUID, newBidders: List<NewBidder>): Auc
         newBidder -> !biddersToKeep.map { it.username }.contains(newBidder.username)
     }
 
-    AuctionBidders.deleteWhere { bidderId inList biddersToBeDeletedFromAuction.map { it.id } }
+    AuctionBidders.deleteWhere {
+        (AuctionBidders.auctionId eq auction.id) and (bidderId inList biddersToBeDeletedFromAuction.map { it.id })
+    }
 
+    BidderDetailsSolawiTuebingenTable.deleteWhere { bidderId inList biddersToBeDeletedCompletely.map { it.id } }
     BiddersTable.deleteWhere { BiddersTable.id inList biddersToBeDeletedCompletely.map { it.id } }
-    BidderDetailsSolawiTuebingenTable.deleteWhere { bidderId inList biddersToBeDeletedCompletely.map { it.id }  }
 
     return addBidders(auction,biddersToAdd)
 }
@@ -136,17 +90,8 @@ fun Transaction.getBidderDetails(bidder: Bidder): BidderDetailsEntity =
     }.firstOrNull()
     ?: throw BidRoundException.MissingBidderDetails
 
-fun Transaction.getBidderDetails(auction: Auction): SizedIterable<BidderDetailsEntity> {
+fun Transaction.getBidderDetails(auction: Auction): SizedIterable<BidderDetailsSolawiTuebingenEntity> {
     val bidderIds = auction.bidders.map { it.id.value }
-    val details = BidderDetailsSolawiTuebingenEntity.find {
-        BidderDetailsSolawiTuebingenTable.bidderId inList bidderIds
-    }
-    return details
-}
-
-fun Transaction.getBidderDetails(bidders: List<NewBidder>): SizedIterable<BidderDetailsEntity> {
-    val usernames = bidders.map { it.username }
-    val bidderIds = BidderEntity.find{ BiddersTable.username inList usernames }.map { it.id }.toList()
     val details = BidderDetailsSolawiTuebingenEntity.find {
         BidderDetailsSolawiTuebingenTable.bidderId inList bidderIds
     }
