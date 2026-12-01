@@ -1,5 +1,5 @@
 ---
-Last updated: 2026-11-29
+Last updated: 2026-12-01
 Phase: Phase 3 complete; Rule 3b PageObject and TestComponent abstraction mandate fully implemented and verified.
 Phase 3 (remaining workflows): B1, B2, B3, B4, B6, C2, D1, D2, E1 (ownership transfer), and PageObject / TestComponent abstractions all pass end-to-end and are verified.
 ---
@@ -785,3 +785,24 @@ re-derive history from git diffs alone.
   beyond safe guessing and should be the first thing picked up next session, ideally
   with the user's input on whether this `Modals<Id>` pattern has caused similar
   "stuck open" symptoms elsewhere in the app.
+
+## Integrated auction result test / SMA-475 — 2026-12-01
+
+- Reworked `sameNamesKeepDistinctResultsAndImportAndExportCanBeRepeated` in
+  `solawi-bid-backend/src/test/kotlin/org/solyton/solawi/bid/module/bid/routing/share-auction-routing-tests.kt`
+  into named import, bidding, preview, acceptance, export, and persistence-verification
+  phases. Typed phase records retain scenario data; `HttpClient` and `Database` are
+  carried separately as execution context. The changes follow Chapter 7,
+  `Tests as Readable Workflows`, from `doctor-smith/compositional-software-architecture`
+  at source commit `50eb3656e849cf266224f9bae482c5d143a00383`, without adding
+  `evoleq.toolkit` or a new dependency.
+- Existing distinct-subscription mapping, concurrent repeated imports/exports,
+  no-write preview, prices, statuses, status-history cardinality, unaffected foreign
+  subscription, and persisted re-export assertions were preserved.
+- Verification: `./gradlew :solawi-bid-backend:apiTest --tests org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests -PignoreFailuresInTests=false`
+  completed successfully. XML report
+  `solawi-bid-backend/build/test-results/apiTest/TEST-org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests.xml`
+  records 4 tests, 0 skipped, 0 failures, and 0 errors. `git diff --check` passed.
+- Junie did not run browser E2E tests or touch the shared E2E instance. CSV browser
+  download and the integrated-auction browser workflow remain assigned to the review
+  agent; API-routing success does not establish those browser behaviors.

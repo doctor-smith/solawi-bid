@@ -68,50 +68,98 @@ import kotlin.test.assertNull
 class ShareAuctionRoutingTests {
     @Api @Test
     fun sameNamesKeepDistinctResultsAndImportAndExportCanBeRepeated() = withAuction { client, db, fixture ->
-        val imported = client.importShares(fixture).success<Auction>().bidderInfo
+        val context = AuctionScenarioContext(client, db)
+        val imported = importShareSubscriptions(context, fixture)
+        val bids = placeDistinctBids(context, imported)
+        val preview = previewBidResults(context, bids)
+        val accepted = acceptAuctionRound(context, preview)
+        val exported = exportAcceptedResults(context, accepted)
+        verifyPersistedResults(context, exported)
+    }
+
+    private suspend fun importShareSubscriptions(
+        context: AuctionScenarioContext,
+        fixture: Fixture
+    ): ImportedAuctionShares {
+        val imported = context.client.importShares(fixture).success<Auction>().bidderInfo
         assertEquals(2, imported.size)
         val bySubscription = imported.associateBy { it.shareSubscriptionId?.value }
         assertEquals(fixture.ownSubscriptions.map(UUID::toString).toSet(), bySubscription.keys)
         coroutineScope {
-            val repeated = List(2) { async { client.importShares(fixture).success<Auction>().bidderInfo.toSet() } }
+            val repeated = List(2) { async { context.client.importShares(fixture).success<Auction>().bidderInfo.toSet() } }
             repeated.forEach { assertEquals(imported.toSet(), it.await()) }
         }
-        transaction(db) {
+        transaction(context.database) {
             assertEquals(2L, AuctionBiddersTable.select(AuctionBiddersTable.id)
                 .where { AuctionBiddersTable.auctionId eq UUID.fromString(fixture.auction) }.count())
         }
+        return ImportedAuctionShares(fixture, bySubscription)
+    }
 
-        val before = transaction(db) { subscriptions() }
-        val usernames = listOf(MANAGER, OBSERVER)
-        val amounts = listOf(12.5, 23.75)
-        for ((username, amount) in usernames.zip(amounts)) {
-            client.sendBid(Bid(username, fixture.link, amount)).let { assertIs<Result.Success<BidRound>>(it) }
-        }
-        val preview = client.export(fixture).success<BidRoundResults>()
-        assertEquals(before, transaction(db) { subscriptions() })
-        client.accept(fixture).success<AcceptedRound>()
+    private suspend fun placeDistinctBids(
+        context: AuctionScenarioContext,
+        imported: ImportedAuctionShares
+    ): BidsPlaced {
+        val before = transaction(context.database) { subscriptions() }
+        val fixture = imported.fixture
+        val bids = listOf(Bid(MANAGER, fixture.link, 12.5), Bid(OBSERVER, fixture.link, 23.75))
+        bids.forEach { bid -> assertIs<Result.Success<BidRound>>(context.client.sendBid(bid)) }
+        return BidsPlaced(imported, before, bids)
+    }
+
+    private suspend fun previewBidResults(context: AuctionScenarioContext, bids: BidsPlaced): BidResultsPreviewed {
+        val preview = context.client.export(bids.imported.fixture).success<BidRoundResults>()
+        assertEquals(bids.before, transaction(context.database) { subscriptions() })
+        return BidResultsPreviewed(bids, preview)
+    }
+
+    private suspend fun acceptAuctionRound(
+        context: AuctionScenarioContext,
+        preview: BidResultsPreviewed
+    ): AcceptedAuctionRound {
+        val accepted = context.client.accept(preview.bids.imported.fixture).success<AcceptedRound>()
+        return AcceptedAuctionRound(preview, accepted)
+    }
+
+    private suspend fun exportAcceptedResults(
+        context: AuctionScenarioContext,
+        accepted: AcceptedAuctionRound
+    ): ExportedAuctionResults {
+        val bids = accepted.preview.bids
+        val fixture = bids.imported.fixture
         val exported = coroutineScope {
-            val first = async { client.export(fixture).success<BidRoundResults>() }
-            val second = async { client.export(fixture).success<BidRoundResults>() }
+            val first = async { context.client.export(fixture).success<BidRoundResults>() }
+            val second = async { context.client.export(fixture).success<BidRoundResults>() }
             first.await().also { assertEquals(it, second.await()) }
         }
-        assertEquals(preview, exported)
-        assertEquals(amounts, usernames.map { username -> exported.results.single { it.username == username }.amount })
-        for ((id, amount) in fixture.ownSubscriptions.zip(amounts)) {
-            val bidder = bySubscription.getValue(id.toString())
-            assertEquals(amount, exported.results.single { it.bidderId == bidder.id }.amount)
+        assertEquals(accepted.preview.results, exported)
+        assertEquals(
+            bids.bids.map { it.amount },
+            bids.bids.map { bid -> exported.results.single { it.username == bid.username }.amount }
+        )
+        for ((id, bid) in fixture.ownSubscriptions.zip(bids.bids)) {
+            val bidder = bids.imported.biddersBySubscription.getValue(id.toString())
+            assertEquals(bid.amount, exported.results.single { it.bidderId == bidder.id }.amount)
         }
+        return ExportedAuctionResults(accepted, exported)
+    }
 
-        val after = transaction(db) {
+    private suspend fun verifyPersistedResults(context: AuctionScenarioContext, exported: ExportedAuctionResults) {
+        val bids = exported.accepted.preview.bids
+        val fixture = bids.imported.fixture
+        val after = transaction(context.database) {
             assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
             assertEquals(2, ShareSubscriptionStatusHistoryEntry.all().map { it.shareSubscription.id }.toSet().size)
             subscriptions()
         }
-        assertEquals(amounts, fixture.ownSubscriptions.map { after.getValue(it).price })
-        assertEquals(List(2) { ShareStatus.Subscribed.value }, fixture.ownSubscriptions.map { after.getValue(it).status })
-        assertEquals(before.getValue(fixture.foreignSubscription), after.getValue(fixture.foreignSubscription))
-        assertEquals(exported, client.export(fixture).success<BidRoundResults>())
-        transaction(db) {
+        assertEquals(bids.bids.map { it.amount }, fixture.ownSubscriptions.map { after.getValue(it).price })
+        assertEquals(
+            List(2) { ShareStatus.Subscribed.value },
+            fixture.ownSubscriptions.map { after.getValue(it).status }
+        )
+        assertEquals(bids.before.getValue(fixture.foreignSubscription), after.getValue(fixture.foreignSubscription))
+        assertEquals(exported.results, context.client.export(fixture).success<BidRoundResults>())
+        transaction(context.database) {
             assertEquals(after, subscriptions())
             assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
         }
@@ -350,6 +398,25 @@ class ShareAuctionRoutingTests {
         assertEquals(HttpStatusCode.OK, status, body)
         return assertIs<Result.Success<T>>(Json.decodeFromString(ResultSerializer<T>(), body)).data
     }
+
+    private data class AuctionScenarioContext(val client: HttpClient, val database: Database)
+
+    private data class ImportedAuctionShares(
+        val fixture: Fixture,
+        val biddersBySubscription: Map<String?, BidderInfo>
+    )
+
+    private data class BidsPlaced(
+        val imported: ImportedAuctionShares,
+        val before: Map<UUID, Snapshot>,
+        val bids: List<Bid>
+    )
+
+    private data class BidResultsPreviewed(val bids: BidsPlaced, val results: BidRoundResults)
+
+    private data class AcceptedAuctionRound(val preview: BidResultsPreviewed, val acceptance: AcceptedRound)
+
+    private data class ExportedAuctionResults(val accepted: AcceptedAuctionRound, val results: BidRoundResults)
 
     private data class Snapshot(
         val price: Double?, val status: String, val statusUpdated: DateTime, val modifiedAt: DateTime?, val modifiedBy: UUID?
