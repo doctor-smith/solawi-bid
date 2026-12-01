@@ -209,7 +209,8 @@ data class BidResult(
     val amount: Double,
     val hasPlacedBid: Boolean,
     val round: Int = 0,
-    val bidderId: String? = null
+    val bidderId: String? = null,
+    val shareSubscriptionId: String? = null
 )
 
 @Serializable

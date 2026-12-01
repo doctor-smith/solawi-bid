@@ -164,7 +164,9 @@ class ShareAuctionRoutingTests {
         )
         for ((id, bid) in fixture.ownSubscriptions.zip(bids.bids)) {
             val bidder = bids.imported.biddersBySubscription.getValue(id.toString())
-            assertEquals(bid.amount, exported.results.single { it.bidderId == bidder.id }.amount)
+            val result = exported.results.single { it.bidderId == bidder.id }
+            assertEquals(bid.amount, result.amount)
+            assertEquals(id.toString(), result.shareSubscriptionId)
         }
         return ExportedAuctionResults(accepted, exported)
     }
@@ -211,6 +213,10 @@ class ShareAuctionRoutingTests {
         assertEquals(
             bidders.map { it.id }.zip(listOf(12.5, 23.75)).toMap(),
             results.associate { requireNotNull(it.bidderId) to it.amount }
+        )
+        assertEquals(
+            bidders.associate { it.id to it.shareSubscriptionId!!.value },
+            results.associate { requireNotNull(it.bidderId) to it.shareSubscriptionId }
         )
     }
 
@@ -352,6 +358,7 @@ class ShareAuctionRoutingTests {
         val defaultResult = results.results.single { it.bidderId == nonBidder.id }
         assertEquals(125.0, defaultResult.amount)
         assertEquals(false, defaultResult.hasPlacedBid)
+        assertEquals(fixture.ownSubscriptions[1].toString(), defaultResult.shareSubscriptionId)
         transaction(db) {
             assertEquals(after, subscriptions())
             assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())

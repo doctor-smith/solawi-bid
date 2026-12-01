@@ -866,3 +866,63 @@ re-derive history from git diffs alone.
   `edc0d42910be024aecc953bc65783385d35927d4`. Next: the review agent verifies
   writeback for bidders and non-bidders before export and the CSV-only browser flow;
   coordinate any independent MySQL check and avoid shared-instance interference.
+
+## SMA-475 automatic writeback E2E assertions — 2026-12-01
+
+- Junie updated `IntegratedAuctionWritebackWorkflowTest.kt` using the existing
+  setup workflows, auction PageObjects and `ShareSubscriptionReads`. Three uniquely
+  identified subscriptions share a display name: two bid 100 and 150, the third
+  does not bid and receives benchmark 80 plus solidarity 20.
+- After successful acceptance and before explicit completed-round export, the test
+  checks each persisted price, `Subscribed` status and provider approval history.
+  Both exports check unchanged subscriptions and history; the CSV checks bidder IDs,
+  prices and the non-bidder flag. `AuctionPage.kt` waits for the acceptance response.
+- `./gradlew :e2e:compileTestKotlin` completed successfully; this is compilation,
+  not browser verification. Beforehand Java 21 was available, Gradle daemons were
+  idle, RAM available was 9.9 GiB and swap free was 57 MiB; no heap changes were made.
+- The review agent must run the updated integrated workflow using the isolated E2E
+  script after coordination, verify the assertions before export and repeated exports,
+  and also cover the separately pending CSV-only browser flow. Junie did not run E2E,
+  reset a database, or touch the shared review instance. MySQL evidence remains open.
+
+## SMA-475 Subscription-ID and integrated browser verification — 2026-12-01
+
+- Junie implemented the user's clarification: integrated results carry the related
+  `shareSubscriptionId`, and CSV exports use `Subscription-ID`, not `Bieter-ID`;
+  `Email` identifies the user. The internal bidder ID remains available for mapping.
+  The automatic transaction on acceptance is independent of CSV export.
+- On uncommitted changes based on `74b50f0adb66d98e5796afb71db1b6547c74d368`,
+  `./gradlew :solawi-bid-backend:apiTest --tests org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests -PignoreFailuresInTests=false`
+  passed 7 tests; `./gradlew :solawi-bid-frontend:jsBrowserTest --tests org.solyton.solawi.bid.module.bid.service.ExportResultsTests -PignoreFailuresInTests=false`
+  passed 3 tests. An earlier JS run failed due to a test expectation for the JS
+  representation of `10.0`; its corrected expectation passed. `:e2e:compileTestKotlin`
+  and `git diff --check` also passed.
+- With the user's permission, Junie rebuilt both E2E service images from the current
+  worktree and recreated only frontend and backend in the review environment; the
+  MySQL container was not reset. The image revision `worktree-74b50f0a-subscription-id`
+  identifies uncommitted changes and is not a commit SHA. The backend image build's
+  optional dependency-warming step reported an unresolved plugin and ignored that
+  error; the required subsequent image build completed successfully.
+- `./script/e2e-local.sh filterTest org.solyton.solawi.bid.test.module.auction.IntegratedAuctionWritebackWorkflowTest --reset-db=false -PignoreFailuresInTests=false`
+  passed 1 test, 0 skipped. Against MySQL, it verified import idempotence; prices,
+  `Subscribed` status and history for two bidders and one non-bidder immediately
+  after acceptance and before explicit export; correct subscription IDs in CSV; and
+  unchanged subscriptions and history after both exports. The test created isolated
+  test data. Report: `e2e/build/test-results/test/TEST-org.solyton.solawi.bid.test.module.auction.IntegratedAuctionWritebackWorkflowTest.xml`.
+- Separate CSV-only browser verification and independent review remain open; the
+  backend and frontend tests cover CSV-only behavior without a browser workflow.
+  Next: commit the verified work if requested and coordinate the remaining review.
+
+## SMA-475 CSV-only browser check — 2026-12-01
+
+- Junie ran `./script/e2e-local.sh filterTest 'org.solyton.solawi.bid.test.module.auction.CreateAuctionWorkflowTest.provider downloads accepted CSV auction results without Share Management' --reset-db=false -PignoreFailuresInTests=false`
+  against the previously approved E2E instance with the uncommitted worktree images
+  identified above. It created isolated test data and did not reset the database.
+- The stopped-round CSV download returned HTTP 200 and the test validated the two
+  bids, 100 and 150. The completed-round download after acceptance was not verified:
+  its button remained disabled, so the test failed (1 failure, 0 skipped). The test
+  did not assert absence of ID columns or independently prove absence of share write
+  permission. Report: `e2e/build/test-results/test/TEST-org.solyton.solawi.bid.test.module.auction.CreateAuctionWorkflowTest.xml`.
+- The user suspects a permissions issue, but the cause is unconfirmed, and requested
+  investigation outside this ticket. Next: separately investigate the disabled
+  completed-round download and obtain the missing CSV-only browser evidence if needed.

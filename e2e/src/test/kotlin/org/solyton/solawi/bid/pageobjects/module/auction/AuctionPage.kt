@@ -12,6 +12,7 @@ import org.solyton.solawi.bid.TestComponent
 import org.solyton.solawi.bid.TestPage
 import org.solyton.solawi.bid.application.api.solawiApi
 import org.solyton.solawi.bid.getByDataId
+import org.solyton.solawi.bid.module.bid.data.api.AcceptRound
 import org.solyton.solawi.bid.module.bid.data.api.ExportBidRound
 import org.solyton.solawi.bid.waitForApi
 
@@ -76,7 +77,7 @@ class AuctionRound(private val page: Page) : TestComponent(
         stateButton("^(Stopped|Beendet)$").click()
         stateButton("^(Evaluated|Ausgewertet)$").click()
         val accept = stateButton("^(Accept|Annehmen)$")
-        accept.click()
+        page.waitForApi(solawiApi, AcceptRound::class) { accept.click() }
         assertThat(accept).isHidden()
     }
 }

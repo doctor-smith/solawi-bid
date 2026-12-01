@@ -105,7 +105,8 @@ internal fun Transaction.getResults(
             amount = bid?.amount ?: defaultAmount,
             hasPlacedBid = bid != null,
             round = bid?.round?.number ?: 0,
-            bidderId = id.toString().takeIf { integrated }
+            bidderId = id.toString().takeIf { integrated },
+            shareSubscriptionId = if (integrated) detail.requireSubscription().id.value.toString() else null
         )
     })
 }

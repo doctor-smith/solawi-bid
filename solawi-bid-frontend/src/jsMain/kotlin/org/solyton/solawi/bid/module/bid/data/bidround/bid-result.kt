@@ -26,7 +26,7 @@ import org.evoleq.optics.lens.Lens
     @ReadOnly val resultingNumberOfShares: Int,
     @ReadOnly val resultingBidAmount: Double,
     @ReadOnly val resultingHasPlacedBid: Boolean,
-    @Ignore val bidderId: String? = null
+    @Ignore val shareSubscriptionId: String? = null
 )
 
 /**

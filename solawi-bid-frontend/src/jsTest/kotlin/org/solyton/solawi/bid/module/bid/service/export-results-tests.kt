@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
 class ExportResultsTests {
     @OptIn(ComposeWebExperimentalTestsApi::class)
     @Test
-    fun exportActionPreservesBidderIdsAndStandaloneCsvFormat() = runComposeTest {
+    fun exportActionPreservesSubscriptionIdsAndStandaloneCsvFormat() = runComposeTest {
         installSerializers()
         val auction = Auction("auction-id", "auction", todayWithTime())
         val auctionLens = auctions * FirstBy<Auction> { it.auctionId == auction.auctionId }
@@ -47,8 +47,9 @@ class ExportResultsTests {
             val integratedResults = ApiBidRoundResults(
                 "round-id",
                 listOf(
-                    ApiBidResult("shared@example.test", 1, 12.5, true, bidderId = "bidder-1"),
-                    ApiBidResult("shared@example.test", 2, 23.75, true, bidderId = "bidder-2")
+                    ApiBidResult("shared@example.test", 1, 12.5, true, bidderId = "bidder-1", shareSubscriptionId = "subscription-1"),
+                    ApiBidResult("shared@example.test", 2, 23.75, true, bidderId = "bidder-2", shareSubscriptionId = "subscription-2"),
+                    ApiBidResult("nonbidder@example.test", 1, 10.0, false, bidderId = "bidder-3", shareSubscriptionId = "subscription-3")
                 )
             )
             (storage * exportAction.writer).write(integratedResults) on Unit
@@ -56,9 +57,10 @@ class ExportResultsTests {
             val integrated = (storage * roundLens * rawResults).read()
             assertTrue(integrated.startDownloadOfBidRoundResults)
             assertEquals(
-                "Email;Anteile;Gebot;HatGeboten;Bieter-ID\n" +
-                    "shared@example.test;1;12.5;true;bidder-1\n" +
-                    "shared@example.test;2;23.75;true;bidder-2",
+                "Email;Anteile;Gebot;HatGeboten;Subscription-ID\n" +
+                    "shared@example.test;1;12.5;true;subscription-1\n" +
+                    "shared@example.test;2;23.75;true;subscription-2\n" +
+                    "nonbidder@example.test;1;10;false;subscription-3",
                 integrated.toCsvContent()
             )
 
@@ -88,11 +90,11 @@ class ExportResultsTests {
 
     @Test
     fun integratedCsvIdentifiesResultsWithMatchingUsernames() {
-        val first = ApiBidResult("shared@example.test", 1, 12.5, true, bidderId = "bidder-1").toDomainType()
-        val second = ApiBidResult("shared@example.test", 2, 23.75, true, bidderId = "bidder-2").toDomainType()
+        val first = ApiBidResult("shared@example.test", 1, 12.5, true, bidderId = "bidder-1", shareSubscriptionId = "subscription-1").toDomainType()
+        val second = ApiBidResult("shared@example.test", 2, 23.75, true, bidderId = "bidder-2", shareSubscriptionId = "subscription-2").toDomainType()
         assertEquals(
-            "Email;Anteile;Gebot;HatGeboten;Bieter-ID\nshared@example.test;1;12.5;true;bidder-1\n" +
-                "shared@example.test;2;23.75;true;bidder-2",
+            "Email;Anteile;Gebot;HatGeboten;Subscription-ID\nshared@example.test;1;12.5;true;subscription-1\n" +
+                "shared@example.test;2;23.75;true;subscription-2",
             BidRoundResults(listOf(first, second)).toCsvContent()
         )
     }

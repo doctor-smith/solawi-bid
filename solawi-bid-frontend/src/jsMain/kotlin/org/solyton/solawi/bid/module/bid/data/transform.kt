@@ -86,7 +86,7 @@ fun ApiBidResult.toDomainType(): BidResult = BidResult(
     numberOfShares,
     amount,
     hasPlacedBid,
-    bidderId
+    shareSubscriptionId
 )
 
 fun ApiBidRoundEvaluation.toDomainType(): BidRoundEvaluation = BidRoundEvaluation(
