@@ -327,6 +327,38 @@ class ShareAuctionRoutingTests {
     }
 
     @Api @Test
+    fun acceptanceWritesBenchmarkAndSolidarityForNonBidderBeforeExport() = withAuction { client, db, fixture ->
+        transaction(db) {
+            setAuctionDetails(AuctionEntity[UUID.fromString(fixture.auction)],
+                AuctionDetails.SolawiTuebingen(10.0, 100.0, 1000.0, 25.0))
+        }
+        val bidders = client.importShares(fixture).success<Auction>().bidderInfo.associateBy { it.shareSubscriptionId?.value }
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(MANAGER, fixture.link, 80.0)))
+        val before = transaction(db) { subscriptions() }
+
+        client.accept(fixture).success<AcceptedRound>()
+        val after = transaction(db) {
+            val snapshots = subscriptions()
+            assertEquals(80.0, snapshots.getValue(fixture.ownSubscriptions[0]).price)
+            assertEquals(125.0, snapshots.getValue(fixture.ownSubscriptions[1]).price)
+            assertEquals(List(2) { ShareStatus.Subscribed.value }, fixture.ownSubscriptions.map { snapshots.getValue(it).status })
+            assertEquals(before.getValue(fixture.foreignSubscription), snapshots.getValue(fixture.foreignSubscription))
+            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
+            snapshots
+        }
+
+        val results = client.export(fixture).success<BidRoundResults>()
+        val nonBidder = bidders.getValue(fixture.ownSubscriptions[1].toString())
+        val defaultResult = results.results.single { it.bidderId == nonBidder.id }
+        assertEquals(125.0, defaultResult.amount)
+        assertEquals(false, defaultResult.hasPlacedBid)
+        transaction(db) {
+            assertEquals(after, subscriptions())
+            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
+        }
+    }
+
+    @Api @Test
     fun csvAuctionExportsAcceptedResultsWithAuctionRightsAlone() = withAuction { client, db, fixture ->
         val auction = transaction(db) {
             val context = createRootContext("Standalone CSV")

@@ -855,3 +855,9 @@ re-derive history from git diffs alone.
 - The first commit attempt was blocked by Detekt's `ReturnCount` in `exportResults`;
   Junie restructured the return without changing behavior and reran the six routing
   tests successfully before retrying the commit.
+- The user clarified that admitted non-bidders must receive benchmark plus solidarity
+  contribution and asked about the `Subscribed` status. Both are already handled by
+  the acceptance writeback. Added a focused case: one bidder pays 80, one non-bidder
+  receives 100 + 25 = 125, both become `Subscribed` before any export, and export
+  does not alter their snapshots or history. The same routing command then passed
+  with 7 tests, 0 skipped, 0 failures and 0 errors; browser/MySQL proof remains open.
