@@ -204,6 +204,32 @@ fun Transaction.attachSepaMandate(
     return sepaMandate
 }
 
+fun Transaction.updateSepaMandateDataMappingAmounts(
+    modifierId: UUID,
+    amountsByReferenceId: Map<UUID, Double>,
+) {
+    if (amountsByReferenceId.isEmpty()) return
+    val mappings = SepaMandateDataMapping.find {
+        SepaMandateDataMappings.referenceId inList amountsByReferenceId.keys
+    }.toList()
+
+    mappings.forEach { mapping ->
+        val amount = amountsByReferenceId.getValue(mapping.referenceId)
+        if (mapping.amount != amount) {
+            mapping.amount = amount
+            mapping.modifiedBy = modifierId
+            mapping.modifiedAt = DateTime.now()
+        }
+    }
+
+    mappings.mapNotNull { mapping ->
+        mapping.collection?.let { collection -> mapping.mandate to collection }
+    }.distinctBy { (mandate, collection) -> mandate.id.value to collection.id.value }
+        .forEach { (mandate, collection) ->
+            syncSepaPaymentTemplate(modifierId, mandate, collection)
+        }
+}
+
 /**
  * Validates a given creditor ID by attempting to find a corresponding `CreditorIdentifierEntity` in the database.
  * If no matching entity is found, a `BankAccountsException.NoSuchCreditorId` exception is thrown.

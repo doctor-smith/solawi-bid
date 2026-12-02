@@ -21,6 +21,7 @@ import org.evoleq.uuid.UUID_ZERO
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.Transaction
+import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.joda.time.DateTime
 import org.junit.jupiter.api.Test
@@ -32,7 +33,9 @@ import org.solyton.solawi.bid.module.application.routing.findUserId
 import org.solyton.solawi.bid.module.application.schema.ApplicationEntity
 import org.solyton.solawi.bid.module.application.schema.ApplicationsTable
 import org.solyton.solawi.bid.module.application.schema.OrganizationApplicationContextEntity
-import org.solyton.solawi.bid.module.banking.repository.createFiscalYear
+import org.solyton.solawi.bid.module.banking.data.*
+import org.solyton.solawi.bid.module.banking.repository.*
+import org.solyton.solawi.bid.module.banking.schema.*
 import org.solyton.solawi.bid.module.bid.action.db.addRound
 import org.solyton.solawi.bid.module.bid.action.db.createAuction
 import org.solyton.solawi.bid.module.bid.action.db.setAuctionDetails
@@ -61,14 +64,21 @@ import org.solyton.solawi.bid.module.testFramework.getTestToken
 import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
 import org.solyton.solawi.bid.module.user.schema.UserEntity
 import org.solyton.solawi.bid.module.user.schema.UserProfileEntity
+import org.solyton.solawi.bid.module.user.data.api.userprofile.CreateAddress
+import org.solyton.solawi.bid.module.user.data.api.userprofile.CreateUserProfile
+import org.solyton.solawi.bid.module.user.repository.createUserProfile
+import org.solyton.solawi.bid.module.values.Firstname
+import org.solyton.solawi.bid.module.values.Lastname
+import org.solyton.solawi.bid.module.values.PhoneNumber
 import org.solyton.solawi.bid.module.values.ProviderId
+import org.solyton.solawi.bid.module.values.UserId
 import java.io.File
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 
-class ShareAuctionRoutingTests {
+class ShareAuctionRoutingTests : ShareAuctionFixture() {
     @Api @Test
     fun sameNamesKeepDistinctResultsAndImportAndExportCanBeRepeated() = withAuction { client, db, fixture ->
         val context = AuctionScenarioContext(client, db)
@@ -78,6 +88,138 @@ class ShareAuctionRoutingTests {
         val accepted = acceptAuctionRound(context, preview)
         val exported = exportAcceptedResults(context, accepted)
         verifyPersistedResults(context, exported)
+    }
+
+    @Api @Test
+    fun acceptanceUpdatesMappingsAndSharedTemplateAtomicallyWithoutChangingPayments() = withAuction { client, db, fixture ->
+        val banking = transaction(db) {
+            val banking = createAuctionBankingFixture()
+            attachSepaMandate(UUID_ZERO, banking.mandateId, fixture.ownSubscriptions[0], 10.0, banking.collectionId)
+            attachSepaMandate(UUID_ZERO, banking.mandateId, fixture.ownSubscriptions[1], 20.0, banking.collectionId)
+            attachSepaMandate(UUID_ZERO, banking.mandateId, banking.unrelatedReferenceId, 5.0, banking.collectionId)
+            attachSepaMandate(UUID_ZERO, banking.mandateId, fixture.ownSubscriptions[1], 21.0)
+            val payment = createPayment(
+                UUID_ZERO, banking.mandateId, banking.collectionId, 99.0,
+                org.joda.time.LocalDate.now()
+            )
+            assertEquals(99.0, payment.amount)
+            banking
+        }
+        client.importShares(fixture).success<Auction>()
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(MANAGER, fixture.link, 12.5)))
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(OBSERVER, fixture.link, 23.75)))
+
+        val invalidSubscriptionId = fixture.ownSubscriptions.last()
+        transaction(db) { ShareSubscriptionEntity[invalidSubscriptionId].status = status(ShareStatus.PendingActivation) }
+        val beforeRejectedAcceptance = transaction(db) {
+            subscriptions() to bankingSnapshot(banking, fixture.ownSubscriptions)
+        }
+        val rejected = client.accept(fixture)
+        assertEquals(HttpStatusCode.Conflict, rejected.status, rejected.bodyAsText())
+        transaction(db) {
+            assertEquals(beforeRejectedAcceptance.first, subscriptions())
+            assertEquals(beforeRejectedAcceptance.second, bankingSnapshot(banking, fixture.ownSubscriptions))
+            assertEquals(0L, ShareSubscriptionStatusHistoryEntry.count())
+            assertEquals(0L, AcceptedRoundEntity.count())
+        }
+
+        transaction(db) { ShareSubscriptionEntity[invalidSubscriptionId].status = status(ShareStatus.ClearedForAuction) }
+        client.accept(fixture).success<AcceptedRound>()
+        transaction(db) {
+            assertEquals(listOf(12.5), mappingAmounts(fixture.ownSubscriptions[0]))
+            assertEquals(listOf(47.5, 47.5), mappingAmounts(fixture.ownSubscriptions[1]).sorted())
+            assertEquals(listOf(5.0), mappingAmounts(banking.unrelatedReferenceId))
+            assertEquals(65.0, paymentTemplateAmount(banking))
+            assertEquals(listOf(99.0), paymentAmounts(banking))
+            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
+        }
+
+        val repeatedAcceptance = client.accept(fixture)
+        assertEquals(HttpStatusCode.Forbidden, repeatedAcceptance.status, repeatedAcceptance.bodyAsText())
+        transaction(db) {
+            assertEquals(listOf(12.5), mappingAmounts(fixture.ownSubscriptions[0]))
+            assertEquals(listOf(47.5, 47.5), mappingAmounts(fixture.ownSubscriptions[1]).sorted())
+            assertEquals(65.0, paymentTemplateAmount(banking))
+            assertEquals(listOf(99.0), paymentAmounts(banking))
+            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
+        }
+    }
+
+    @Api @Test
+    fun acceptanceCreatesMissingPaymentTemplateFromUpdatedMappings() = withAuction { client, db, fixture ->
+        val banking = transaction(db) {
+            val banking = createAuctionBankingFixture()
+            SepaMandateDataMapping.new {
+                createdBy = UUID_ZERO
+                mandate = SepaMandateEntity[banking.mandateId]
+                referenceId = fixture.ownSubscriptions[0]
+                collection = SepaCollectionEntity[banking.collectionId]
+                amount = 10.0
+            }
+            banking
+        }
+        client.importShares(fixture).success<Auction>()
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(MANAGER, fixture.link, 12.5)))
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(OBSERVER, fixture.link, 23.75)))
+
+        transaction(db) { assertEquals(0L, SepaPaymentTemplateEntity.count()) }
+        client.accept(fixture).success<AcceptedRound>()
+
+        transaction(db) {
+            assertEquals(12.5, paymentTemplateAmount(banking))
+            assertEquals(listOf(12.5), mappingAmounts(fixture.ownSubscriptions[0]))
+            assertEquals(emptyList(), mappingAmounts(fixture.ownSubscriptions[1]))
+            val subscriptionWithoutMapping = ShareSubscriptionEntity[fixture.ownSubscriptions[1]]
+            assertEquals(23.75, subscriptionWithoutMapping.pricePerShare)
+            assertEquals(ShareStatus.Subscribed.value, subscriptionWithoutMapping.status.name)
+        }
+    }
+
+    @Api @Test
+    fun acceptanceUpdatesMappingWithoutCollectionWithoutCreatingTemplate() = withAuction { client, db, fixture ->
+        val banking = transaction(db) {
+            val banking = createAuctionBankingFixture()
+            SepaMandateDataMapping.new {
+                createdBy = UUID_ZERO
+                mandate = SepaMandateEntity[banking.mandateId]
+                referenceId = fixture.ownSubscriptions[0]
+                collection = null
+                amount = 10.0
+            }
+            banking
+        }
+        client.importShares(fixture).success<Auction>()
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(MANAGER, fixture.link, 12.5)))
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(OBSERVER, fixture.link, 23.75)))
+        client.accept(fixture).success<AcceptedRound>()
+
+        transaction(db) {
+            assertEquals(listOf(12.5), mappingAmounts(fixture.ownSubscriptions[0]))
+            assertEquals(0L, SepaPaymentTemplateEntity.count())
+        }
+    }
+
+    @Api @Test
+    fun bankingSynchronizationFailureRollsBackAcceptance() = withAuction { client, db, fixture ->
+        val banking = transaction(db) {
+            val banking = createAuctionBankingFixture()
+            attachSepaMandate(UUID_ZERO, banking.mandateId, fixture.ownSubscriptions[0], 10.0, banking.collectionId)
+            exec("ALTER TABLE sepa_payment_templates ADD CONSTRAINT test_template_limit CHECK (amount <= 10)")
+            banking
+        }
+        client.importShares(fixture).success<Auction>()
+        assertIs<Result.Success<BidRound>>(client.sendBid(Bid(MANAGER, fixture.link, 12.5)))
+        val before = transaction(db) { subscriptions() to bankingSnapshot(banking, fixture.ownSubscriptions) }
+
+        val response = client.accept(fixture)
+        assertEquals(HttpStatusCode.InternalServerError, response.status, response.bodyAsText())
+        transaction(db) {
+            assertEquals(before.first, subscriptions())
+            assertEquals(before.second, bankingSnapshot(banking, fixture.ownSubscriptions))
+            assertEquals(0L, ShareSubscriptionStatusHistoryEntry.count())
+            assertEquals(0L, AcceptedRoundEntity.count())
+            assertEquals(false, AuctionEntity[UUID.fromString(fixture.auction)].shareResultsExported)
+        }
     }
 
     private suspend fun importShareSubscriptions(
@@ -395,7 +537,10 @@ class ShareAuctionRoutingTests {
         }
     }
 
-    private fun withAuction(test: suspend (HttpClient, Database, Fixture) -> Unit) = runBlocking {
+}
+
+open class ShareAuctionFixture {
+    protected fun withAuction(test: suspend (HttpClient, Database, Fixture) -> Unit) = runBlocking {
         val url = "jdbc:h2:mem:share_auction_${UUID.randomUUID()};DB_CLOSE_DELAY=-1"
         testApplication {
             environment {
@@ -413,6 +558,10 @@ class ShareAuctionRoutingTests {
 
     private fun Transaction.seed(token: String, observerToken: String, exportOnlyToken: String): Fixture {
         SchemaUtils.create(ShareSubscriptionStatusHistory)
+        SchemaUtils.createMissingTablesAndColumns(
+            SepaMandateCollectionsTable, SepaMandateDataMappingsTable, SepaCollectionMappings,
+            SepaPaymentStatusHistory, SepaPaymentLinksTable, BankAccountAccessorsTable, SepaPaymentTemplatesTable
+        )
         val manager = findUserId(MANAGER)
         val observer = findUserId(OBSERVER)
         val exportOnly = findUserId(EXPORT_ONLY)
@@ -463,7 +612,7 @@ class ShareAuctionRoutingTests {
         return OrganizationEntity.new { this.name = name; context = orgContext; createdBy = UUID_ZERO }
     }
 
-    private fun Transaction.grantRights(context: ContextEntity, actor: UUID, vararg names: String) {
+    protected fun Transaction.grantRights(context: ContextEntity, actor: UUID, vararg names: String) {
         val role = createRole("share-auction-${UUID.randomUUID()}", "Fixture", UUID_ZERO)
         (role of context).grant(*names.map { createRightIfNotExists(it, "Fixture", UUID_ZERO) }.toTypedArray())
         createUserRoleContext(actor, role.name, context.id.value)
@@ -493,26 +642,100 @@ class ShareAuctionRoutingTests {
         }
     }
 
-    private fun status(status: ShareStatus) = ShareStatusEntity.find { ShareStatusTable.name eq status.value }.single()
+    protected fun Transaction.createAuctionBankingFixture(): AuctionBankingFixture {
+        val managerId = findUserId(MANAGER)
+        val profile = createUserProfile(
+            CreateUserProfile(
+                UserId(managerId.toString()), Firstname("Auction"), Lastname("Manager"), null,
+                phoneNumber = null, phoneNumber1 = PhoneNumber("123456"), CreateAddress.empty
+            ),
+            creatorId = UUID_ZERO
+        )
+        val legalEntity = createLegalEntity(
+            managerId, "Auction Banking Fixture", "LF", LegalEntityType.HUMAN,
+            profile.addresses.first().id.value, UUID_ZERO
+        )
+        val bankAccount = createBankAccount(
+            managerId, IBAN("DE89370400440532013000"), BIC("COBADEFFXXX"),
+            "Auction Fixture", true, AccountType.CREDITOR, emptyList(), "Auction fixture account", UUID_ZERO
+        )
+        val creditorIdentifier = CreditorIdentifier.new {
+            createdBy = UUID_ZERO
+            this.creditorId = "DE98ZZZ12345678901"
+            this.legalEntity = legalEntity
+            isActive = true
+            validUntil = DateTime.now().plusYears(1)
+            validFrom = DateTime.now().minusYears(1)
+        }
+        val collection = createSepaCollection(
+            UUID_ZERO,
+            CreditorIdentifierId(creditorIdentifier.id.value.toString()),
+            BankAccountId(bankAccount.id.value.toString()),
+            MandateReferencePrefix("AUCTION"),
+            SepaCollectionKey("auction-${UUID.randomUUID().toString().take(8)}"),
+            RemittanceInformation("Auction test"),
+            SepaSequenceType.FRST,
+            null
+        )
+        val mandate = createSepaMandateWithRetry(
+            UUID_ZERO,
+            creditorIdentifier.id.value,
+            bankAccount.id.value,
+            "Auction Fixture",
+            DateTime.now(),
+            DateTime.now(),
+            null,
+            collectionId = collection.id.value,
+            mandateReferencePrefix = "AUCTION-${UUID.randomUUID().toString().take(8)}",
+            reUseActiveMandate = false
+        )
+        return AuctionBankingFixture(mandate.id.value, collection.id.value, UUID.randomUUID())
+    }
 
-    private fun subscriptions() = ShareSubscriptionEntity.all().associate {
+    protected fun Transaction.bankingSnapshot(
+        banking: AuctionBankingFixture,
+        subscriptionIds: List<UUID>
+    ): BankingSnapshot = BankingSnapshot(
+        mappingAmounts = (subscriptionIds + banking.unrelatedReferenceId).distinct()
+            .associateWith { referenceId -> mappingAmounts(referenceId) },
+        templateAmount = paymentTemplateAmount(banking),
+        paymentAmounts = paymentAmounts(banking)
+    )
+
+    protected fun Transaction.mappingAmounts(referenceId: UUID): List<Double> = SepaMandateDataMapping.find {
+        SepaMandateDataMappings.referenceId eq referenceId
+    }.map { it.amount }.sorted()
+
+    protected fun Transaction.paymentTemplateAmount(banking: AuctionBankingFixture): Double? =
+        SepaPaymentTemplateEntity.find {
+            (SepaPaymentTemplatesTable.mandateId eq banking.mandateId) and
+                (SepaPaymentTemplatesTable.collectionId eq banking.collectionId)
+        }.singleOrNull()?.amount
+
+    protected fun Transaction.paymentAmounts(banking: AuctionBankingFixture): List<Double> =
+        SepaPaymentEntity.find { SepaPaymentsTable.mandateId eq banking.mandateId }
+            .map { it.amount }.sorted()
+
+    protected fun status(status: ShareStatus) = ShareStatusEntity.find { ShareStatusTable.name eq status.value }.single()
+
+    protected fun subscriptions() = ShareSubscriptionEntity.all().associate {
         it.id.value to Snapshot(it.pricePerShare, it.status.name, it.statusUpdatedAt, it.modifiedAt, it.modifiedBy)
     }
 
-    private suspend fun HttpClient.importShares(fixture: Fixture) = call(
+    protected suspend fun HttpClient.importShares(fixture: Fixture) = call(
         HttpMethod.Post, "auction/bidder/import-bidders-from-organization", fixture,
         ImportBiddersFromOrganization(ProviderId(fixture.organization), AuctionId(fixture.auction))
     )
 
-    private suspend fun HttpClient.accept(fixture: Fixture, token: String = fixture.token) = call(
+    protected suspend fun HttpClient.accept(fixture: Fixture, token: String = fixture.token) = call(
         HttpMethod.Patch, "auction/accept-round", fixture, AcceptRound(fixture.auction, fixture.round), token
     )
 
-    private suspend fun HttpClient.export(fixture: Fixture, token: String = fixture.token) = call(
+    protected suspend fun HttpClient.export(fixture: Fixture, token: String = fixture.token) = call(
         HttpMethod.Patch, "round/export-results", fixture, ExportBidRound(fixture.round, fixture.auction), token
     )
 
-    private suspend inline fun <reified T> HttpClient.call(
+    protected suspend inline fun <reified T> HttpClient.call(
         method: HttpMethod, path: String, fixture: Fixture, input: T, token: String = fixture.token
     ) = request(path) {
         this.method = method
@@ -522,44 +745,56 @@ class ShareAuctionRoutingTests {
         setBody(Json.encodeToString(input))
     }
 
-    private suspend inline fun <reified T : Any> HttpResponse.success(): T {
+    protected suspend inline fun <reified T : Any> HttpResponse.success(): T {
         val body = bodyAsText()
         assertEquals(HttpStatusCode.OK, status, body)
         return assertIs<Result.Success<T>>(Json.decodeFromString(ResultSerializer<T>(), body)).data
     }
 
-    private data class AuctionScenarioContext(val client: HttpClient, val database: Database)
+    protected data class AuctionScenarioContext(val client: HttpClient, val database: Database)
 
-    private data class ImportedAuctionShares(
+    protected data class ImportedAuctionShares(
         val fixture: Fixture,
         val biddersBySubscription: Map<String?, BidderInfo>
     )
 
-    private data class BidsPlaced(
+    protected data class BidsPlaced(
         val imported: ImportedAuctionShares,
         val before: Map<UUID, Snapshot>,
         val bids: List<Bid>
     )
 
-    private data class BidResultsPreviewed(val bids: BidsPlaced, val results: BidRoundResults)
+    protected data class BidResultsPreviewed(val bids: BidsPlaced, val results: BidRoundResults)
 
-    private data class AcceptedAuctionRound(
+    protected data class AcceptedAuctionRound(
         val preview: BidResultsPreviewed, val acceptance: AcceptedRound, val afterAcceptance: Map<UUID, Snapshot>
     )
 
-    private data class ExportedAuctionResults(val accepted: AcceptedAuctionRound, val results: BidRoundResults)
+    protected data class ExportedAuctionResults(val accepted: AcceptedAuctionRound, val results: BidRoundResults)
 
-    private data class Snapshot(
+    protected data class Snapshot(
         val price: Double?, val status: String, val statusUpdated: DateTime, val modifiedAt: DateTime?, val modifiedBy: UUID?
     )
 
-    private data class Fixture(
+    protected data class AuctionBankingFixture(
+        val mandateId: UUID,
+        val collectionId: UUID,
+        val unrelatedReferenceId: UUID
+    )
+
+    protected data class BankingSnapshot(
+        val mappingAmounts: Map<UUID, List<Double>>,
+        val templateAmount: Double?,
+        val paymentAmounts: List<Double>
+    )
+
+    protected data class Fixture(
         val auction: String, val round: String, val link: String, val context: String, val organization: String,
         val ownSubscriptions: List<UUID>, val foreignSubscription: UUID,
         val token: String, val observerToken: String, val exportOnlyToken: String
     )
 
-    private companion object {
+    protected companion object {
         const val MANAGER = "auction.manager@solyton.org"
         const val OBSERVER = "owner@solyton.org"
         const val EXPORT_ONLY = "user@solyton.org"

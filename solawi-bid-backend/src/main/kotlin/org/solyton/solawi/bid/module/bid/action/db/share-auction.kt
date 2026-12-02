@@ -14,6 +14,7 @@ import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.joda.time.DateTime
 import org.solyton.solawi.bid.module.application.repository.contextIdOf
+import org.solyton.solawi.bid.module.banking.repository.updateSepaMandateDataMappingAmounts
 import org.solyton.solawi.bid.module.bid.data.api.Bid
 import org.solyton.solawi.bid.module.bid.data.api.BidRoundResults
 import org.solyton.solawi.bid.module.bid.data.api.BidderInfo
@@ -192,12 +193,14 @@ internal fun Transaction.writeShareResults(auction: AuctionEntity, round: RoundE
     if (details.isEmpty()) throw BidRoundException.InvalidShareAuction("No share subscription results to export")
     val results = getResults(auction, round, includeEarlierRounds = true, details = details)
     val updatedAt = DateTime.now()
+    val mappingAmounts = mutableMapOf<UUID, Double>()
     for (result in results.results) {
         val subscription = details.getValue(UUID.fromString(checkNotNull(result.bidderId))).requireSubscription()
         val matchesSubscription = subscription.status.isEqualTo(ShareStatus.ClearedForAuction) &&
             subscription.numberOfShares == result.numberOfShares
         val validPrice = result.amount.isFinite() && result.amount >= 0.0
-        if (!matchesSubscription || !validPrice) {
+        val mappingAmount = result.amount * result.numberOfShares
+        if (!matchesSubscription || !validPrice || !mappingAmount.isFinite()) {
             throw BidRoundException.InvalidShareAuction("Subscription cannot accept this auction result")
         }
 
@@ -213,7 +216,9 @@ internal fun Transaction.writeShareResults(auction: AuctionEntity, round: RoundE
         subscription.pricePerShare = result.amount
         subscription.modifiedAt = updatedAt
         subscription.modifiedBy = actor
+        mappingAmounts[subscription.id.value] = mappingAmount
     }
+    updateSepaMandateDataMappingAmounts(actor, mappingAmounts)
     auction.shareResultsExported = true
     return results
 }
