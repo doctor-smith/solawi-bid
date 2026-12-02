@@ -1,38 +1,22 @@
 package org.solyton.solawi.bid.module.usermanagement.service.email
 
 import org.junit.jupiter.api.Test
-import org.simplejavamail.api.mailer.config.TransportStrategy
-import org.simplejavamail.email.EmailBuilder
-import org.simplejavamail.mailer.MailerBuilder
-import org.solyton.solawi.bid.Api
+import org.solyton.solawi.bid.Unit
+import org.solyton.solawi.bid.module.user.service.email.createRegistrationMail
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class MailServiceTest {
+    @Unit @Test
+    fun createsRegistrationEmailForConfiguredRecipient() {
+        val sender = "sender@example.test"
+        val recipient = "recipient@example.test"
+        val link = "https://example.test/registration/fixture"
 
-    @Api
-    @Test fun sendMail() {
+        val mail = createRegistrationMail(sender, recipient, link)
 
-        val mailer = MailerBuilder
-            .withSMTPServer("smtp.strato.de", 587, "info@solyton.org", "xc~w?/E4-hl+4O")
-            .withTransportStrategy(TransportStrategy.SMTP_TLS)
-            .buildMailer()
-
-        val email = EmailBuilder.startingBlank()
-            .from("Solyton", "info@solyton.org")
-            .to("Recipient Name", "mr.schmidt@gmx.net")
-            .withSubject("Test Email")
-            .withHTMLText("""
-            <html>
-              <body>
-                <h1 style="color: navy;">Hello from Kotlin!</h1>
-                <p>This is an <strong>HTML</strong> email.</p>
-              </body>
-            </html>
-            """.trimIndent()
-            )
-            .buildEmail()
-        mailer.sendMail(email)
-
-
+        assertEquals(sender, mail.fromRecipient?.address)
+        assertEquals(recipient, mail.recipients.single().address)
+        assertTrue(mail.htmlText.orEmpty().contains("href=\"$link\""))
     }
-
 }
