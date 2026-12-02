@@ -13,6 +13,7 @@ import org.solyton.solawi.bid.module.banking.data.*
 import org.solyton.solawi.bid.module.banking.exception.SepaException
 import org.solyton.solawi.bid.module.banking.schema.*
 import org.solyton.solawi.bid.module.banking.service.generateMessageId
+import org.solyton.solawi.bid.module.banking.service.updateSepaReferenceAmount
 import org.solyton.solawi.bid.module.permission.repository.createChild
 import org.solyton.solawi.bid.module.permission.repository.createRootContext
 import org.solyton.solawi.bid.module.permission.schema.*
@@ -142,6 +143,28 @@ class SepaPaymentTests {
         )
 
         return mandate to collection
+    }
+
+    @DbFunctional@Test
+    fun `updating a reference without a mandate is allowed`() = runSimpleH2Test(*tables) {
+        updateSepaReferenceAmount(UUID_ZERO, UUID.randomUUID(), 85.0)
+
+        assertEquals(0L, SepaPaymentTemplateEntity.all().count())
+    }
+
+    @DbFunctional@Test
+    fun `updating a reference preserves other contributions to the payment template`() = runSimpleH2Test(*tables) {
+        createRootContext("APPLICATION").createChild("ORGANIZATION")
+        val (mandate, collection) = setupMandateAndCollection()
+        val referenceId = UUID.randomUUID()
+        attachSepaMandate(UUID_ZERO, mandate.id.value, referenceId, 20.0, collection.id.value)
+        attachSepaMandate(UUID_ZERO, mandate.id.value, UUID.randomUUID(), 30.0, collection.id.value)
+        flushCache()
+
+        updateSepaReferenceAmount(UUID_ZERO, referenceId, 85.0)
+        flushCache()
+
+        assertEquals(115.0, readSepaPaymentTemplateByMandateAndCollection(mandate.id.value, collection.id.value)?.amount)
     }
 
     // Checks that creating a payment for an active mandate/collection pair persists a payment in
