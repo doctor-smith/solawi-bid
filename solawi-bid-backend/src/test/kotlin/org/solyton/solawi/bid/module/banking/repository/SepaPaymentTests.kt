@@ -161,6 +161,8 @@ class SepaPaymentTests {
         attachSepaMandate(UUID_ZERO, mandate.id.value, UUID.randomUUID(), 30.0, collection.id.value)
         flushCache()
 
+        assertEquals(50.0, readSepaPaymentTemplateByMandateAndCollection(mandate.id.value, collection.id.value)?.amount)
+
         updateSepaReferenceAmount(UUID_ZERO, referenceId, 85.0)
         flushCache()
 
