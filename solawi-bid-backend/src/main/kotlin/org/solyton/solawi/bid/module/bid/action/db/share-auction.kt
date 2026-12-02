@@ -167,14 +167,13 @@ internal fun Transaction.exportResults(auctionId: UUID, roundId: UUID, actor: UU
         return getResults(auctionId, roundId)
     }
 
-    return if (auction.shareResultsExported == false) {
-        writeShareResults(auction, round, actor)
-    } else {
-        val organizationId = requireShareWriteAccess(auction, actor)
-        val details = shareBidderDetails(auction, organizationId)
-        if (details.isEmpty()) throw BidRoundException.InvalidShareAuction("No share subscription results to export")
-        getResults(auction, round, includeEarlierRounds = true, details = details)
+    val organizationId = requireShareWriteAccess(auction, actor)
+    if (auction.shareResultsExported == false) {
+        throw BidRoundException.InvalidShareAuction("Auction results have not been written back to share subscriptions")
     }
+    val details = shareBidderDetails(auction, organizationId)
+    if (details.isEmpty()) throw BidRoundException.InvalidShareAuction("No share subscription results to export")
+    return getResults(auction, round, includeEarlierRounds = true, details = details)
 }
 
 private fun Transaction.requireShareWriteAccess(auction: AuctionEntity, actor: UUID): UUID {

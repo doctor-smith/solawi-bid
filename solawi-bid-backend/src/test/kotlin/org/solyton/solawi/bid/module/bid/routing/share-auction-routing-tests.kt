@@ -74,6 +74,7 @@ import org.solyton.solawi.bid.module.values.ProviderId
 import org.solyton.solawi.bid.module.values.UserId
 import java.io.File
 import java.util.UUID
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -420,7 +421,13 @@ class ShareAuctionRoutingTests : ShareAuctionFixture() {
     }
 
     @Api @Test
-    fun acceptedLegacyAuctionIsRecoveredOnceByAuthorizedExport() = withAuction { client, db, fixture ->
+    fun acceptedLegacyAuctionExportFailsWithoutChangingSharesOrBanking() = withAuction { client, db, fixture ->
+        val banking = transaction(db) {
+            val banking = createAuctionBankingFixture()
+            attachSepaMandate(UUID_ZERO, banking.mandateId, fixture.ownSubscriptions[0], 10.0, banking.collectionId)
+            createPayment(UUID_ZERO, banking.mandateId, banking.collectionId, 99.0, org.joda.time.LocalDate.now())
+            banking
+        }
         client.importShares(fixture).success<Auction>()
         assertIs<Result.Success<BidRound>>(client.sendBid(Bid(MANAGER, fixture.link, 12.5)))
         assertIs<Result.Success<BidRound>>(client.sendBid(Bid(OBSERVER, fixture.link, 23.75)))
@@ -430,26 +437,21 @@ class ShareAuctionRoutingTests : ShareAuctionFixture() {
                 round = RoundEntity[UUID.fromString(fixture.round)]
             }
         }
-        val before = transaction(db) { subscriptions() }
+        val before = transaction(db) { subscriptions() to bankingSnapshot(banking, fixture.ownSubscriptions) }
         val denied = client.export(fixture, fixture.exportOnlyToken)
         assertEquals(HttpStatusCode.Forbidden, denied.status, denied.bodyAsText())
-        transaction(db) {
-            assertEquals(before, subscriptions())
-            assertEquals(0L, ShareSubscriptionStatusHistoryEntry.count())
-            assertEquals(false, AuctionEntity[UUID.fromString(fixture.auction)].shareResultsExported)
-        }
-        val results = client.export(fixture).success<BidRoundResults>()
-        val after = transaction(db) {
-            assertEquals(true, AuctionEntity[UUID.fromString(fixture.auction)].shareResultsExported)
-            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
-            subscriptions()
-        }
-        assertEquals(listOf(12.5, 23.75), fixture.ownSubscriptions.map { after.getValue(it).price })
-        assertEquals(List(2) { ShareStatus.Subscribed.value }, fixture.ownSubscriptions.map { after.getValue(it).status })
-        assertEquals(results, client.export(fixture).success<BidRoundResults>())
-        transaction(db) {
-            assertEquals(after, subscriptions())
-            assertEquals(2L, ShareSubscriptionStatusHistoryEntry.count())
+        repeat(2) {
+            val response = client.export(fixture)
+            val body = response.bodyAsText()
+            assertEquals(HttpStatusCode.Conflict, response.status, body)
+            assertContains(body, "Auction results have not been written back to share subscriptions")
+            transaction(db) {
+                assertEquals(before.first, subscriptions())
+                assertEquals(before.second, bankingSnapshot(banking, fixture.ownSubscriptions))
+                assertEquals(0L, ShareSubscriptionStatusHistoryEntry.count())
+                assertEquals(1L, AcceptedRoundEntity.count())
+                assertEquals(false, AuctionEntity[UUID.fromString(fixture.auction)].shareResultsExported)
+            }
         }
     }
 
