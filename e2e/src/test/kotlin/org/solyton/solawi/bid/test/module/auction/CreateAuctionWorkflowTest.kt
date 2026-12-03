@@ -20,8 +20,9 @@ import org.solyton.solawi.bid.pageobjects.application.dashboard.DashboardPage
 import org.solyton.solawi.bid.pageobjects.module.auction.AuctionPage
 import org.solyton.solawi.bid.pageobjects.module.auction.AuctionsPage
 import org.solyton.solawi.bid.pageobjects.module.user.OrganizationManagementPage
-import org.solyton.solawi.bid.pageobjects.module.user.UserManagementPage
 import org.solyton.solawi.bid.pageobjects.shared.NavBar
+import org.solyton.solawi.bid.workflow.admin.CreateTestUserInput
+import org.solyton.solawi.bid.workflow.admin.CreateTestUserWorkflow
 import org.solyton.solawi.bid.workflow.auction.CreateAuctionInput
 import org.solyton.solawi.bid.workflow.auction.CreateAuctionWorkflow
 import org.solyton.solawi.bid.workflow.auction.UpdateAuctionFromAuctionsPageWorkflow
@@ -122,23 +123,13 @@ class CreateAuctionWorkflowTest {
 
         // 1. Admin creates Provider / Test-User
         val providerUser = withUser(adminUser on browser) {
-            withFailureDiagnostics("$reportDirectory/admin-actions") {
-                val userManagementPage = UserManagementPage(page)
-                userManagementPage.load()
-                dismissStrayErrorDialogIfPresent(true)
-
-                val provider = userManagementPage.createUserViaAdminUi(
-                    Username("e2e-auctions-provider-$suffix@solyton.org"),
-                    Password(generateSecurePassword()),
-                    useTimestamp = false
-                )
-
-                NavBar(page).logout()
-                page.waitForURL("**/login")
-                dismissStrayErrorDialogIfPresent(true)
-
-                provider
-            }
+            run(CreateTestUserWorkflow(this)) withInput CreateTestUserInput(
+                username = Username("e2e-auctions-provider-$suffix@solyton.org"),
+                password = Password(generateSecurePassword()),
+                useSuffixInUserName = false,
+                suffix = suffix.toString(),
+                reportDirectory = "$reportDirectory/admin-actions"
+            )
         }
 
         // 2. Perform actions as Provider: Create organization and add member

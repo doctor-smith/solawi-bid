@@ -1193,3 +1193,23 @@ re-derive history from git diffs alone.
   database reset, commit, push or new test was performed for this handover.
 - Reviewer handover and the process correction were published in Jira comment 11855;
   the reviewer session is not automatically activated by that comment.
+
+## SMA-475 shared user creation workflow — 2026-12-03
+
+- `CreateAuctionWorkflowTest` now reuses `CreateTestUserWorkflow`, as in the
+  integrated auction test, instead of implementing user creation separately.
+  This includes the existing administrator onboarding check. Both auction
+  scenarios use the shared fixture; the existing usernames and diagnostics path
+  remain unchanged.
+- On `c6fbfdb6` with this uncommitted test change,
+  `./script/e2e-local.sh filterTest 'org.solyton.solawi.bid.test.module.auction.CreateAuctionWorkflowTest.provider creates new auction of solawi-tuebingen type' --reset-db=false --max-workers=1`
+  passed 1/1, with no reset. The existing reviewer MySQL database contained prior
+  test data. Frontend image ID was `sha256:772d18cf2e9839c7d98315d7afb2da298148be7a96f4ef9513e5953f0701b013`;
+  backend image ID was `sha256:709986b81ac2d640303052ada62ae1f519ec565fd460d513baadb8089e1d4a0c`.
+  Although Gradle reported four configured test forks, the filter selected one test.
+  Preserved JUnit report: `build-reports/sma475-create-user-workflow-20261203/TEST-org.solyton.solawi.bid.test.module.auction.CreateAuctionWorkflowTest.xml`
+  (SHA-256 `e0f8458e3b7cb55d25c5d0f3ef65a031bad8060d763e1e181b3ac889a62caeab`).
+- The local pass does not establish the cause of the earlier intermittent CI
+  timeout or a green full CI. The CSV-only scenario was not rerun with this change.
+  Next: review the change and verify the resulting final SHA in CI after the
+  required push/deployment approval.
