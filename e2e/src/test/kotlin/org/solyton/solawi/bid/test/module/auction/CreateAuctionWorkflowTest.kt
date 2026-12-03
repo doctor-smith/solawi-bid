@@ -190,6 +190,18 @@ class CreateAuctionWorkflowTest {
                     organizationName
                 )
 
+                val auctionRoles = apps.single { it.name == "AUCTIONS" }.roles
+                val grant = OrganizationManagementPage(page).grantPermissions(
+                    organizationName, "AUCTIONS", user.username.value, auctionRoles.toList()
+                )
+                assertEquals(auction.contextId, grant.context.id)
+                check(grant.context.roles.map { it.name }.toSet().containsAll(auctionRoles))
+                check(grant.context.roles.flatMap { it.rights }.any { it.name == "EXPORT_RESULTS" })
+
+                NavBar(page).moveToDashboard()
+                assertThat(auctionsCard).isVisible()
+                auctionsCard.click()
+
                 // Now we have the auction. In order to set the type, we have to configure the auction
                 // val configuredAuction =
                  run(UpdateAuctionFromAuctionsPageWorkflow(this)) withInput UpdateAuctionInput(

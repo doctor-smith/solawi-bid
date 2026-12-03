@@ -1,10 +1,49 @@
 ---
-Last updated: 2026-12-01
-Phase: Phase 3 complete; Rule 3b PageObject and TestComponent abstraction mandate fully implemented and verified.
-Phase 3 (remaining workflows): B1, B2, B3, B4, B6, C2, D1, D2, E1 (ownership transfer), and PageObject / TestComponent abstractions all pass end-to-end and are verified.
+Last updated: 2026-12-03
+Phase: Share Management workflows remain as recorded below; SMA-475 Delivery Step 2 is in progress after explicit human GO. The targeted CSV-only archive export passed after reassigning the auction role; full CI remains outstanding.
+Previously verified workflows: B1, B2, B3, B4, B6, C2, D1, D2, E1 (ownership transfer), and PageObject / TestComponent abstractions pass end-to-end as recorded below.
 ---
 
 # Share Management E2E — Progress & Audit
+
+## SMA-475 implementation after human GO — 2026-12-02
+
+- The user provided explicit GO for implementation. This permits the planned backend work and H2/API tests, but does not reserve E2E resources or approve an E2E database reset.
+- Updated `share-auction-routing-tests.kt` with coverage for SEPA mapping amounts, shared-template aggregation, missing mappings, missing templates, mappings without a collection, failed-acceptance rollback/retry, repeated acceptance, and preserving already-created payments. The shared auction H2 fixture now creates the Banking mapping/template tables needed by the production acceptance path.
+- Implemented `updateSepaMandateDataMappingAmounts` in `sepa.mandates.repository.kt`: updates all affected subscription mappings first, audits changed rows with the accepting actor, and then synchronizes each affected mandate/collection template through the existing aggregate synchronization. `share-auction.kt` calls it in the existing acceptance transaction using `pricePerShare × numberOfShares`; non-finite totals invalidate acceptance. Existing payments are not modified.
+- Reproduction: before the production fix, the new acceptance test failed because a mapping stayed at `10.0` rather than becoming `12.5`. After the fix, the targeted regression and then the full `ShareAuctionRoutingTests` class passed.
+- Exact successful commands: `./gradlew :solawi-bid-backend:apiTest --tests org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests.acceptanceUpdatesMappingsAndSharedTemplateAtomicallyWithoutChangingPayments`; `./gradlew :solawi-bid-backend:apiTest --tests org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests`. E2E/browser and MySQL tests were not run.
+- After batching all mapping updates before synchronization: `./gradlew :solawi-bid-backend:apiTest --tests org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests -PignoreFailuresInTests=false --rerun` passed 10 tests, 0 failures, 0 skipped. The H2 report is `solawi-bid-backend/build/test-results/apiTest/TEST-org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests.xml`; this is not evidence of MySQL concurrency behavior.
+- The same command subsequently passed 11 tests, 0 failures and 0 skipped after adding an H2 constraint-triggered template synchronization failure: acceptance, subscription state/history, mapping and template changes rolled back. MySQL concurrency remains unverified.
+- The user clarified that an auction needs no separate target fiscal year and its date must not select one: each subscription belongs to exactly one share offer, which determines its fiscal year. Cleared subscriptions from multiple offers and fiscal years of the organization may be imported together, preserving the existing process; do not introduce an offer/year filter.
+- The existing participant filter remains unchanged (`CLEARED_FOR_AUCTION`). Per user request, an additional offer/fiscal-year participant filter is a proposal for later only, not part of this implementation; its detailed design is undecided.
+- Current blocker for the two CI failures: the archive export button checks `EXPORT_RESULTS` in the auction context, but the actor/context and the separate user-management timeout have not been reproduced. Isolated E2E services/database and a serial test window are not yet assigned; no E2E runner or reset was invoked. Next: obtain the isolated service/database assignment and reset decision, then reproduce both cases separately with `./script/e2e-local.sh`.
+- The user permits `e2e-local` and says agents work serially. Inspection found no containers in this worktree's Compose project; ports 18080/18081/13306 are occupied by `solyton-sma475-review` frontend/database and `solawi-bid_backend`, using `sma475-subscription-id` images, not this worktree's local image tags. The runner's `--reset-db=false` prevents its reset, but this existing database and image provenance require explicit handover before running against the occupied ports. No container or database was changed.
+- After explicit user permission to use the running reviewer environment without reset: `PARALLEL_TESTS=false ./script/e2e-local.sh filterTest 'org.solyton.solawi.bid.test.module.auction.CreateAuctionWorkflowTest.provider downloads accepted CSV auction results without Share Management' --reset-db=false --rerun` failed (1 test, 0 passed). Stopped-round CSV returned HTTP 200; after acceptance the archived-round export button for round `f77c0f86-0e43-4791-9195-38d09a2aa376` was disabled. The cause and actual `EXPORT_RESULTS` grant/context are not yet established. User assistance requested before any manual permission change.
+- Browser run used working-tree HEAD `8c81c7b60e6af54361ed7b0670e0b53be80c0728` with uncommitted changes, frontend image `sha256:7d37efb083563dd670c96309e381270369b0506e8b6e7643bdab95c8cb229aa1`, backend image `sha256:079e08648c60c0131625b051c26d92c4c0f916045649b490f9d980271919d221`, existing reviewer MySQL database without reset. Image SHA-to-commit provenance is not established; this is reproduction evidence, not final-SHA verification. XML report `e2e/build/test-results/test/TEST-org.solyton.solawi.bid.test.module.auction.CreateAuctionWorkflowTest.xml` can be overwritten by later runs; per-run diagnostics and local test credentials are in `e2e/build/private-e2e-runs/CreateAuctionWorkflowTest/csv-only/user-actions/run-13567396297613900846/`.
+- At the user's request, prioritize `IntegratedAuctionWritebackWorkflowTest` and do not spend more time on `CreateAuctionWorkflowTest` for now. `PARALLEL_TESTS=false ./script/e2e-local.sh filterTest 'org.solyton.solawi.bid.test.module.auction.IntegratedAuctionWritebackWorkflowTest' --reset-db=false --rerun` passed 1 test, 0 failures, 0 skipped against the same reviewer images and existing database, without a reset. Two completed-round CSV downloads returned HTTP 200; persisted prices, status/history and subscription-to-bidder identities were checked by the workflow. The tested image is not proven to contain the local Banking patch; the workflow also does not test SEPA mappings/templates. Preserved JUnit report: `e2e/build/private-e2e-runs/IntegratedAuctionWritebackWorkflowTest/admin-actions/run-18160867157191654186/junit-results.xml`, SHA-256 `9818e415a0f0461a4cb2231e10baecbb0934fb40707d217089a7f3d885ea382c`.
+- CSV-only failure report preserved at `e2e/build/private-e2e-runs/CreateAuctionWorkflowTest/csv-only/user-actions/run-13567396297613900846/junit-results.xml`, SHA-256 `7d47c9eac7a0d6ca2a4aab76c3d0c64cd3102fa5e2396f03c2a03aa49a4ea846`. Both CI causes and final-image verification remain open.
+- With explicit user approval, built `solawi-bid/backend:sma475-implementation` from HEAD `8c81c7b60e6af54361ed7b0670e0b53be80c0728` plus uncommitted changes, labeling it `8c81c7b60e6af54361ed7b0670e0b53be80c0728-dirty`; image ID `sha256:d2d01a28f277715ab44ae16bcd597bddb589541e7d9f761150f7e9614f539c7d`, production diff SHA-256 `74619cbe47af547fc3281dc43e4a6d6a606116b3968b8b71ec0fda71ac353ae6`. Recreated only `solawi-bid_backend` in the reviewer Compose project; it is healthy. MySQL container `94714a52c966d7a14d782d74e3bd9669a2a638499e0ac4e52c781fedddabfd05` was not reset or recreated. Dockerfile dependency-prefetch had an ignored plugin-resolution failure; do not infer passing Docker build tests from the image build exit code. Backend `/version.json` returned HTTP 400; the image ID and label, not that endpoint, establish image identity.
+- Repeated the same integrated test command on that dirty backend image and the existing reviewer DB: 1 passed, 0 failed, 0 skipped; two CSV exports returned HTTP 200. Preserved report `e2e/build/private-e2e-runs/IntegratedAuctionWritebackWorkflowTest/admin-actions/run-12910066749903417155/junit-results.xml`, SHA-256 `3c541d756ec32443fa7751174966c5b0ab0a75da9424e6e4e3c48062320e4fac`. This is not a final committed SHA or a browser test of SEPA template behavior; the new Banking cases were verified separately on H2.
+- Reviewer handover posted in [SMA-475 comment 11826](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11826), including image, dirty HEAD, DB state, test evidence, requested prioritization and remaining CI/independent-review limitations. Await reviewer activation and independent review; sending a Jira comment alone does not activate the reviewer session.
+- Reviewer [comment 11827](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11827) reports an independent rerun of the implementor's integrated E2E (1/1) and backend routing class (11/11) against the dirty worktree/image; this is not independent test coverage or a final-SHA review. The reviewer requests a committed target SHA and image identities; CSV-only, the second historical CI failure, full CI and some required source texts remain open. No commit was created; explicit user permission to commit is required.
+- After explicit user approval, intermediate commit `686b9a0de2e8b2c40b43b5f1424a9ce9240ba7a6` was created for the three Backend/test files. Its `detektAll` commit hook passed after splitting the test fixture from the large test class; `./gradlew :solawi-bid-backend:apiTest --tests org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests -PignoreFailuresInTests=false --max-workers=1` passed with 11 tests, 0 failures, 0 skipped. The parent-to-commit production diff SHA-256 matches the pre-image-build diff `74619cbe47af547fc3281dc43e4a6d6a606116b3968b8b71ec0fda71ac353ae6`, but this is not proof of the complete image build context.
+- SHA, image identities, test evidence and remaining limitations were handed to the reviewer in [comment 11828](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11828). Independent review and clean commit-specific image evidence remain outstanding; the intermediate commit is not a completion claim.
+- [Comments 11829–11830](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11830) report the new user decision that legacy exports must also be read-only and fail clearly if writeback is pending; the old automatic export recovery must change after the reviewer returns the resource window. The user separately requested the reviewer run on intermediate SHA `686b9a0` first. The implementor handed over its serial build/E2E window in [11831](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11831); no build, test or backend exchange from this session until explicit handback, and no DB reset.
+- Reviewer reported reduced available memory and nearly full swap, returned the window and obtained user approval to attempt the image build ([11832–11833](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11833)). Implementor re-granted its serial window in [11834](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11834); reviewer will stop if instability occurs. Await explicit handback before local builds/tests/backend exchange.
+
+## SMA-475 implementation coordination — 2026-12-02
+
+- Initial coordination status before the user's explicit GO: Delivery Step 1 remained in progress in `.junie/plans/sma-475-stabilisierung.md`; no production code had been changed and no tests had been run at that point.
+- Reviewed the SMA-475 plan, local Share Management workflow/planning/progress references, relevant backend/API-data paths and the integrated/CSV-only auction E2E workflows. Static findings and source-access limits are recorded in the plan and in Jira; no test result is claimed from this review.
+- Replied to reviewer handoff `SMA-475-CLOSE-REVIEW-KOORDINATION-01` in Jira comment [11809](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11809), with this run/session, branch/HEAD, dirty state at handoff, plan summary, source status, proposed responsibilities and unresolved business/resource decisions. Posted clarified decisions in [11812](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11812) and the complete revised contract for reviewer confirmation in [11816](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11816).
+- Reviewer response: comment [11811](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11811) confirms the core objectives and proposed role split as a basis for coordination only, not as a final agreement or approval. Comment [11813](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11813) raises shared-template aggregation and missing-resource cases; the user's answers are in [11814](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11814), with origin clarified in [11815](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11815).
+- User decisions: update the mapping for a subscription to `pricePerShare × numberOfShares`; a shared payment template remains the sum of all associated mappings; if a mapping is absent, update subscription price/status but leave Banking unchanged; leave already generated payments unchanged. Resolve the matching year through `Subscription → ShareOffer → FiscalYear` and carry the Subscription ID into the auction process; if that assignment is missing or ambiguous, do not close the auction until correctly mapped. As corrected in [11821](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11821), integrated auctions use the existing organization import with subscription IDs, not a separate integrated CSV import; keep CSV-only format and behavior unchanged, and preserve legacy recovery absent a reproduced defect. The user permits `./script/e2e-local.sh` subject to config verification, but no E2E resources/window are currently available or reserved.
+- Additional user decisions: if a mapping has no collection, still update the subscription price/status and mapping amount but do not change/create a payment template; if a collection exists but the payment template is absent, create/synchronize it from the updated sum of all mappings. The outstanding concerns are now reviewer confirmation of the complete contract, E2E resources, and explicit human GO. GitHub MCP file requests for missing CSA chapters returned only download confirmations/SHA, and raw URLs failed with HTTP 400; chapters 03–07 and the extracted v3 plan remain not fully verifiable from available responses.
+- The user explicitly confirmed that affected payment templates must be adjusted; this decision and the shared-template sum rule were added to the reviewer handover in [11818](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11818).
+- The implementor confirmed the organization-import correction and the blocked start-gate status in [11823](https://solawi-management.atlassian.net/browse/SMA-475?focusedCommentId=11823).
+- Tests for this coordination update: not run, because the plan forbids test runs before reviewer alignment and human approval. The prior CI baseline recorded for SMA-475 remains 36 passed and 2 failed; neither failure's root cause is established here.
+- Next smallest action at that coordination point: coordinate the joint plan and resource conditions with the reviewer and obtain explicit human GO. These steps were subsequently superseded by the user's GO; do not invoke the E2E runner or reset any database until separate resource/reset approval.
 
 ## Shares accordion / SMA-596 — 2026-11-29
 
@@ -926,3 +965,231 @@ re-derive history from git diffs alone.
 - The user suspects a permissions issue, but the cause is unconfirmed, and requested
   investigation outside this ticket. Next: separately investigate the disabled
   completed-round download and obtain the missing CSV-only browser evidence if needed.
+
+## SMA-475 legacy export — 2026-12-02
+
+- Reviewer returned the serial resource window in Jira 11835. The independent
+  integrated browser run passed 1/1 against backend image built from commit
+  `686b9a0de2e8b2c40b43b5f1424a9ce9240ba7a6`; the frontend image was not
+  verified against that SHA. The existing MySQL database was not reset. Banking
+  was not covered by that browser run; see 11835 for the immutable report and images.
+- Updated `share-auction.kt` and `share-auction-routing-tests.kt`: an authorized
+  export of an accepted legacy auction with pending writeback now returns HTTP 409
+  and does not change subscriptions, history, mappings, templates or payments.
+  The existing permissions remain unchanged; recovery is a separate open decision.
+- Test-first command `./gradlew :solawi-bid-backend:apiTest --tests 'org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests.acceptedLegacyAuctionExportFailsWithoutChangingSharesOrBanking' -PignoreFailuresInTests=false --max-workers=1`
+  failed before the production change (HTTP 200 instead of 409) and passed afterward.
+  `./gradlew :solawi-bid-backend:apiTest --tests org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests -PignoreFailuresInTests=false --max-workers=1`
+  passed 11 tests, 0 failures, 0 skipped. The XML in `solawi-bid-backend/build/test-results/apiTest/`
+  is overwritable. These are isolated H2 tests, not MySQL or browser evidence.
+- No E2E run, image replacement or database reset was performed for this change.
+  At the initial check 7.6 GiB RAM was available and 1.8 of 2 GiB swap was used;
+  the sampled `vmstat` interval showed no swap traffic. CSV-only archive, the
+  second CI failure, full CI, and independent verification of the new change remain
+  open. With user permission, committed the two code/test files as
+  `c26933c434d00a8e3a2e2ee9fae66fadd0f821c7`; the Detekt commit hook passed.
+  Handover to the reviewer is in Jira 11836. The serial resource window was
+  transferred in 11838; the user authorized a new backend image and replacement
+  for this SHA without resetting the database, documented in 11839.
+- Reviewer reported the integrated browser workflow passed 1/1 against the
+  commit-built backend image on `c26933c` and returned the resource window in 11841.
+  Frontend revision was not matched to the SHA; banking and Legacy 409 were not
+  exercised in that browser test. No DB reset. The report path and hash are in 11841.
+- The plan for independent isolated MySQL banking/rollback evidence, remaining
+  CI failures and full CI on a final SHA is in 11842. Push-triggered CI includes
+  a deploy job; safe execution and explicit authorization are needed first.
+- In 11843 the user separated the CSV-only archive issue as SMA-630; their manual
+  export confirmation is not an automated pass. The independent user-management
+  timeout and full green CI remain open. No test assertions were weakened.
+- In 11844 proposed a dedicated MySQL 9 container on localhost port 13316 with
+  an empty test schema and synthetic fixtures, no access to existing databases.
+  The current auction fixture is H2-specific and requires a distinct MySQL test
+  path; the unrelated SMA-596 concurrency test is not banking evidence. No new
+  resource or test was started. The user approved creating and using the proposed
+  container; the exclusive build/test window was handed to the reviewer in 11846.
+- Reviewer returned the window in 11847 and independently adapted the existing
+  H2 test to MySQL 9.7.0: the shared-template, unchanged-payment, invalid-status
+  rollback and retry scenario passed 1/1 against `c26933c`. The separate container
+  `sma475-banking-mysql` is stopped, not deleted; its schema has 52 tables. Reviewer
+  report SHA-256 and exact command are recorded in 11847; 11848 acknowledges the
+  result.
+- With explicit user permission, restarted the same isolated MySQL container and
+  created four separate initially empty schemas. Adapted the existing routing tests
+  using `build-reports/sma475-mysql-c26933c.init.gradle` without changing assertions.
+  Legacy export, missing mapping/template, mapping without collection, and rollback
+  on a forced banking synchronization error each passed 1/1 against `c26933c`.
+  Exact commands, report paths and hashes are in Jira 11849. The local XML reports
+  contain debug output and are overwritable. The container was stopped again; no
+  existing schema was reset and no container or data deleted. No browser banking,
+  concurrency or full CI evidence is implied. Next: independent reviewer assessment;
+  the separate user-management timeout and full CI remain unresolved.
+
+## SMA-626 flexible-payment hotfix alignment — 2026-12-03
+
+- Compared current branch `c26933c` with merged PR #406 / main commit
+  `8c83b23fb9dd82622c6109266e190e0bd3470ae2`. The old
+  `getSepaPaymentTemplateByReferenceId` lookup had an inverted null check and
+  assumed a single mapping/template; the merged fix updates mapping amounts and
+  synchronizes the associated mandate/collection template instead.
+- Integrated the behavior into the existing SMA-475 path: `updateShareSubscription`
+  now calls `updateSepaMandateDataMappingAmounts` with `pricePerShare × numberOfShares`.
+  This reuses the already-tested transaction-aware batch operation, updates all
+  mappings for the reference, synchronizes each distinct mandate/collection from
+  all its mappings, permits no-mapping updates, and leaves generated payments
+  untouched. The faulty lookup service remains in the repository but is no longer
+  called by the Shares update; avoid using it without correcting its implementation.
+- Added two normal Shares-update regressions to `ShareAuctionRoutingTests` for a
+  flexible subscription without a mandate mapping and a shared template with an
+  unrelated contribution plus an existing payment. The isolated fixture now creates
+  `CoSubscribersTable`, which the Shares update reads even when the list is empty.
+  Before the production fix, after repairing that fixture, the no-mapping case threw
+  `IllegalArgumentException` and the shared-template expectation failed.
+- After the fix,
+  `./gradlew :solawi-bid-backend:apiTest --tests 'org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests.flexibleSubscriptionPriceUpdate*' -PignoreFailuresInTests=false --max-workers=1`
+  passed both targeted regressions. The full
+  `./gradlew :solawi-bid-backend:apiTest --tests org.solyton.solawi.bid.module.bid.routing.ShareAuctionRoutingTests -PignoreFailuresInTests=false --max-workers=1`
+  passed 13 tests, 0 failures, 0 skipped. These are isolated H2 tests; no MySQL or
+  browser run was performed for this uncommitted change. Test XML under
+  `solawi-bid-backend/build/test-results/apiTest/` is overwritable.
+- CI run `47068157313` at `c26933c` failed while resolving `org.gradle.kotlin.kotlin-dsl`
+  version `5.2.0` during Gradle configuration of `buildSrc`; application compilation,
+  E2E and deployment steps were not reached. Local `buildSrc/build.gradle.kts` applies
+  `kotlin-dsl` and declares Maven Central, Google, Plugin Portal and JitPack; root
+  plugin management also includes the Plugin Portal. The log does not establish a
+  stale-SHA or repository-configuration cause. No dependency/configuration change,
+  CI retry, push, merge or deployment was made.
+- Return to SMA-475: its main work remains open. The user-management timeout, final
+  SHA/CI evidence and independent review remain outstanding; the completed-round
+  CSV-only archive issue is tracked separately as SMA-630 per Jira 11843. No E2E
+  resource was used for this excursion.
+
+## SMA-475 CI follow-up — 2026-12-03
+
+- User clarification: the completed-round archive export button was present but
+  disabled, not missing. The user manually added the corresponding role and the
+  export then worked. This is a valid manual observation; the exact role, actor,
+  context and underlying cause have not been independently established here, and
+  it does not constitute a passing automated CSV-only test. This archive issue is
+  distinct from the user-creation timeout below and is tracked as SMA-630.
+- Reviewed historical CI run `46745894438`, attempt 2, at `8c81c7b60e6af54361ed7b0670e0b53be80c0728`:
+  `CreateAuctionWorkflowTest` timed out after 30 seconds waiting for the admin
+  create-user button. Its fixture navigates to `/app/management/users` before
+  creating the provider and changing sessions; the logs do not establish why the
+  locator could not be used. Four separate UserManagement tests passed in that run, which
+  does not explain or rule out the workflow failure. No speculative fix was made.
+- The E2E results artifact for that attempt is `15553624717`, SHA-256
+  `99ef053c496c0b9650cd48fb8a745824ffcc2baeb517aae0213b96152654bec6`, expiring
+  2026-12-08. The later CI run `47068157313` at `c26933c` failed earlier at plugin
+  resolution, so it provides no newer E2E result. Per user prioritization the
+  independent integrated browser workflow remains more important than spending
+  excessive time on `CreateAuctionWorkflowTest`; its timeout is not claimed fixed.
+- No browser, database, test or CI was run during this follow-up. With user approval,
+  committed the SMA-626 alignment and its tests as `584cadf3767c20e3f4f356af005be913b511aab5`;
+  the Detekt commit hook passed. The prior 13 H2 tests ran on the same code before
+  commit, but prior MySQL and browser evidence was obtained on `c26933c`, not this
+  commit. Next: hand over the SHA and coordinate final-SHA review and CI; the
+  historical user-management timeout and full green CI remain unresolved. No push,
+  merge or deployment was performed for the new commit.
+- Reviewer handover and the user's archive-button clarification were published in
+  Jira comment 11851; activating the separate reviewer session is still necessary.
+
+## SMA-475 final-SHA CI attempt — 2026-12-03
+
+- Reviewer independently reviewed the diff of `584cadf` and found no concrete new
+  error, but did not rerun the 13 H2 tests; details and gaps are in Jira 11852.
+- With the user's explicit permission, pushed `584cadf3767c20e3f4f356af005be913b511aab5`
+  and started CI run `47086129437`, including a possible Develop deployment. The
+  frontend, backend and E2E runner images built successfully; deployment and smoke
+  tests were skipped after the E2E job failed. No merge or production deployment.
+- The E2E job failed during Gradle configuration before running any tests: Maven
+  Central returned repeated HTTP 429 responses for the `org.gradle.kotlin.kotlin-dsl`
+  plugin marker version `5.2.0`; Gradle then reported that the plugin was not found.
+  No JUnit results were produced. This is evidence for this run, not proof of the
+  cause of the earlier CI failure. The integrated browser test and full green CI on
+  `584cadf` remain outstanding; do not treat older `c26933c` results as this SHA's.
+- Next: pass the run and its failed-job log to the reviewer and agree a safe next
+  CI attempt; no retry or configuration change was made.
+
+## SMA-475 auction role refresh — 2026-12-03 (superseded)
+
+- Previously hypothesized cause for a disabled role-gated action: `putUsersRoleContext` updated the
+  selected entry in `managedUsers`, but did not apply the successful server response
+  to `application.user.permissions` when the target was the currently signed-in
+  user. The UI therefore retained stale permissions after self-assignment or
+  self-revocation until a later permissions refresh.
+- Updated `solawi-bid-frontend/.../put-users-role-context.kt` to apply the returned
+  context to the current user's permissions only when response `userId` matches the
+  session's permission user ID. Other contexts and existing child contexts are
+  preserved; updates for a different user continue to affect only `managedUsers`.
+- Added frontend regressions in `solawi-bid-frontend/.../user-action-test.kt` for
+  self-assignment including `AUCTION_MANAGER`/`EXPORT_RESULTS`, self-revocation,
+  preservation of other/child contexts, and a different target user. Before the fix,
+  assignment and revocation tests failed with stale roles while the different-user
+  isolation test passed. Afterwards,
+  `./gradlew :solawi-bid-frontend:jsBrowserTest --tests 'org.solyton.solawi.bid.module.user.action.UserActionTests.putUsersRoleContext*' -PignoreFailuresInTests=false --max-workers=1`
+  passed all 3 tests, 0 failures, 0 skipped.
+- `CreateOrganizationWorkflow` now checks that its `grantPermissions` response
+  contains every requested role and verifies `EXPORT_RESULTS` for `AUCTIONS`. This
+  E2E assertion has not been run yet.
+- E2E environment check found the reviewer stack occupying ports 18080/18081/13306:
+  frontend image `solawi-bid/frontend:sma475-subscription-id`, backend image
+  `solawi-bid/backend:sma475-review-c26933c`, and reviewer MySQL. The local runner's
+  `filterTest --reset-db=false` would not rebuild or replace these images, so it
+  cannot verify this frontend patch. No browser test, database reset, image rebuild,
+  or container replacement was performed. Next: obtain an isolated compatible stack
+  or explicit permission to replace the reviewer frontend, then run the targeted
+  CSV-only workflow through `./script/e2e-local.sh` without resetting the database.
+- Implementation and focused frontend verification are complete; browser
+  verification remains incomplete. The unrelated `CreateAuctionWorkflowTest`
+  user-creation timeout and full CI status remain unresolved.
+
+## SMA-475 role assignment and archive export — 2026-12-03
+
+- The user repeatedly explained that the archive export button was disabled and
+  became enabled when the role granting `EXPORT_RESULTS` was assigned manually.
+  The earlier focus on session refresh did not resolve the reported problem and
+  did not act promptly on that observation. The speculative frontend change and
+  its unit tests were removed; no frontend change is included in the current patch.
+- `CreateOrganizationWorkflow` already assigns configured roles through
+  `OrganizationManagementPage.grantPermissions`. The CSV-only workflow now uses
+  that same helper to reassign the provider's configured auction roles after the
+  auction is created; it checks the returned context against the auction context
+  and verifies that the roles include `EXPORT_RESULTS`.
+- `./script/e2e-local.sh filterTest 'org.solyton.solawi.bid.test.module.auction.CreateAuctionWorkflowTest.provider downloads accepted CSV auction results without Share Management' --reset-db=false --max-workers=1`
+  passed 1/1, including the archive download. The database was not reset. The
+  running frontend image was `solawi-bid/frontend:local`, image ID
+  `sha256:75cb53ef19b7cf9d8ff3ff55a28ecf9eaa36bb1d9c111252519406dafbfcff9a`;
+  it contained the earlier, now-reverted frontend change, not the current source.
+  The passing run therefore does not prove the workflow against an unmodified
+  frontend image. Preserved JUnit report:
+  `build-reports/sma475-role-assignment-20261203/TEST-org.solyton.solawi.bid.test.module.auction.CreateAuctionWorkflowTest.xml`
+  (SHA-256 `58e166b7fdebf7a0edebb27bf2d512fa4e88ada0a2c875bdd735dd80ccee9890`).
+  Full CI and the separate user-creation timeout remain open.
+- Correction: the newly added frontend unit test was not actually run before its
+  fix; it must not be described as a demonstrated pre-fix failure. Four focused
+  frontend tests passed before their removal, but do not validate the current patch.
+
+## SMA-475 role-assignment handover and process correction — 2026-12-03
+
+- The user had repeatedly reported that adding the role containing `EXPORT_RESULTS`
+  enabled the archive button. I gave undue weight to the earlier organization-level
+  role assignment and a speculative session-refresh explanation instead of promptly
+  testing the user's concrete action in the auction context. That was my mistake,
+  not a contradiction established by evidence. If I disagree with a user observation
+  in future, I must say so explicitly, explain the evidence and uncertainty, and
+  allow the user to respond rather than silently substitute my hypothesis.
+- The working tree has uncommitted E2E changes in `CreateAuctionWorkflowTest.kt`
+  and `workflow/organization/create-organization.kt`, based on commit
+  `584cadf3767c20e3f4f356af005be913b511aab5`. The first reuses the existing
+  permission-grant helper after auction creation and checks the returned auction
+  context, roles and `EXPORT_RESULTS`; the second adds checks to the organization
+  workflow. No frontend source change remains in the working tree.
+- The 1/1 passing CSV-only run above is encouraging but used an image containing
+  the reverted frontend experiment, so it cannot isolate the E2E role change as
+  the sole cause. Independent review should inspect both E2E changes, including
+  whether the shared workflow's extra assertion is appropriate for its other callers,
+  and rerun the targeted case with an unchanged frontend image when resources are
+  coordinated. The user-management timeout and full CI remain unresolved. No
+  database reset, commit, push or new test was performed for this handover.
+- Reviewer handover and the process correction were published in Jira comment 11855;
+  the reviewer session is not automatically activated by that comment.
