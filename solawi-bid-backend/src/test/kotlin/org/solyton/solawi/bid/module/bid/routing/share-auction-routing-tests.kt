@@ -59,6 +59,7 @@ import org.solyton.solawi.bid.module.shares.data.internal.ChangedBy
 import org.solyton.solawi.bid.module.shares.data.internal.ShareStatus
 import org.solyton.solawi.bid.module.shares.repository.createShareOffer
 import org.solyton.solawi.bid.module.shares.repository.createShareType
+import org.solyton.solawi.bid.module.shares.repository.updateShareSubscription
 import org.solyton.solawi.bid.module.shares.schema.*
 import org.solyton.solawi.bid.module.testFramework.getTestToken
 import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
@@ -80,6 +81,65 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 
 class ShareAuctionRoutingTests : ShareAuctionFixture() {
+    @Api @Test
+    fun flexibleSubscriptionPriceUpdateWorksWithoutMandateMapping() = withAuction { _, db, fixture ->
+        transaction(db) {
+            val subscription = ShareSubscriptionEntity[fixture.ownSubscriptions[0]]
+            updateShareSubscription(
+                shareSubscriptionId = subscription.id.value,
+                shareOfferId = subscription.shareOffer.id.value,
+                userProfileId = subscription.userProfile.id.value,
+                status = ShareStatus.ClearedForAuction,
+                distributionPointId = subscription.distributionPoint?.id?.value,
+                fiscalYearId = subscription.fiscalYear.id.value,
+                numberOfShares = subscription.numberOfShares,
+                pricePerShare = 42.0,
+                ahcAuthorized = subscription.ahcAuthorized,
+                coSubscribers = emptyList(),
+                modifier = UUID_ZERO,
+            )
+
+            assertEquals(42.0, ShareSubscriptionEntity[subscription.id.value].pricePerShare)
+            assertEquals(0L, SepaPaymentTemplateEntity.count())
+        }
+    }
+
+    @Api @Test
+    fun flexibleSubscriptionPriceUpdateSynchronizesSharedTemplateWithoutChangingPayments() = withAuction { _, db, fixture ->
+        val banking = transaction(db) {
+            val banking = createAuctionBankingFixture()
+            attachSepaMandate(UUID_ZERO, banking.mandateId, fixture.ownSubscriptions[0], 10.0, banking.collectionId)
+            attachSepaMandate(UUID_ZERO, banking.mandateId, fixture.ownSubscriptions[1], 20.0, banking.collectionId)
+            attachSepaMandate(UUID_ZERO, banking.mandateId, banking.unrelatedReferenceId, 5.0, banking.collectionId)
+            createPayment(UUID_ZERO, banking.mandateId, banking.collectionId, 99.0, org.joda.time.LocalDate.now())
+            banking
+        }
+
+        transaction(db) {
+            val subscription = ShareSubscriptionEntity[fixture.ownSubscriptions[0]]
+            updateShareSubscription(
+                shareSubscriptionId = subscription.id.value,
+                shareOfferId = subscription.shareOffer.id.value,
+                userProfileId = subscription.userProfile.id.value,
+                status = ShareStatus.ClearedForAuction,
+                distributionPointId = subscription.distributionPoint?.id?.value,
+                fiscalYearId = subscription.fiscalYear.id.value,
+                numberOfShares = subscription.numberOfShares,
+                pricePerShare = 15.0,
+                ahcAuthorized = subscription.ahcAuthorized,
+                coSubscribers = emptyList(),
+                modifier = UUID_ZERO,
+            )
+
+            assertEquals(15.0, ShareSubscriptionEntity[subscription.id.value].pricePerShare)
+            assertEquals(listOf(15.0), mappingAmounts(fixture.ownSubscriptions[0]))
+            assertEquals(listOf(20.0), mappingAmounts(fixture.ownSubscriptions[1]))
+            assertEquals(listOf(5.0), mappingAmounts(banking.unrelatedReferenceId))
+            assertEquals(40.0, paymentTemplateAmount(banking))
+            assertEquals(listOf(99.0), paymentAmounts(banking))
+        }
+    }
+
     @Api @Test
     fun sameNamesKeepDistinctResultsAndImportAndExportCanBeRepeated() = withAuction { client, db, fixture ->
         val context = AuctionScenarioContext(client, db)
@@ -562,7 +622,8 @@ open class ShareAuctionFixture {
         SchemaUtils.create(ShareSubscriptionStatusHistory)
         SchemaUtils.createMissingTablesAndColumns(
             SepaMandateCollectionsTable, SepaMandateDataMappingsTable, SepaCollectionMappings,
-            SepaPaymentStatusHistory, SepaPaymentLinksTable, BankAccountAccessorsTable, SepaPaymentTemplatesTable
+            SepaPaymentStatusHistory, SepaPaymentLinksTable, BankAccountAccessorsTable, SepaPaymentTemplatesTable,
+            CoSubscribersTable
         )
         val manager = findUserId(MANAGER)
         val observer = findUserId(OBSERVER)
