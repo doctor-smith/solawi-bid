@@ -27,7 +27,6 @@ import org.evoleq.uuid.NIL_UUID
 import org.jetbrains.compose.web.css.*
 import org.jetbrains.compose.web.dom.H3
 import org.jetbrains.compose.web.dom.Text
-import org.jetbrains.letsPlot.commons.intern.filterNotNullValues
 import org.solyton.solawi.bid.application.data.Application
 import org.solyton.solawi.bid.application.data.context
 import org.solyton.solawi.bid.application.data.transform.banking.bankingApplicationIso
@@ -851,7 +850,7 @@ fun ShareSubscriptionManagement(
         val userProfileToBankAccountMap = usersStorage.read().map { user ->
             val bankAccount = debtorBankAccounts * FirstOrNull { it.userId.value == user.id }
             user to bankAccount.emit()
-        }.associateBy({it.first.profile?.userProfileId}) { it.second  }.filterNotNullValues()
+        }.associateBy({it.first.profile?.userProfileId}) { it.second  }.filterValues { it != null }.mapValues { requireNotNull(it.value) }
         // val sepaCollectionsMap = sepaCollections.read().associateBy { it.sepaCollectionId }
         /*
         val sepaCollectionIdsByReference: Map<SepaCollectionReferenceId, List<SepaCollectionId>> = sepaCollections.read().flatMap { collection ->

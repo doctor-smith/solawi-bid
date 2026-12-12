@@ -2,7 +2,6 @@ package org.solyton.solawi.bid.module.process.data.processes
 
 import org.evoleq.math.Reader
 import org.evoleq.math.Writer
-import org.jetbrains.letsPlot.core.spec.remove
 import org.solyton.solawi.bid.module.process.data.process.Process
 import org.solyton.solawi.bid.module.process.data.process.ProcessState
 
@@ -33,7 +32,7 @@ val UnRegister: Writer<Processes, String> = Writer { processId -> {processes ->
 
 val UnRegisterAllOf: Writer<Processes, List<String>> = Writer {processIds -> { processes ->
     if(processIds.isNotEmpty()) {
-        processes.registry.remove(*processIds.toTypedArray())
+        processIds.forEach { processes.registry.remove(it) }
     }
     processes// .copy(registry = processes.registry.filterKeys { id -> id !in it })}
 } }
@@ -43,7 +42,7 @@ val UnRegisterIfNotActive: Writer<Processes, List<String>> = Writer { processIds
     { processes ->
         val processesToRemove = processes.registry.filter { entry -> entry.key in processIds && entry.value.state == ProcessState.Active }
         if(processesToRemove.isNotEmpty()) {
-            processes.registry.remove(*processesToRemove.keys.toTypedArray())
+            processesToRemove.keys.forEach { processes.registry.remove(it) }
         }
         processes
         // processes.copy(registry = processes.registry.filter { entry -> entry.key !in it || entry.value.state == ProcessState.Active })

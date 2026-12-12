@@ -25,12 +25,6 @@ if (config.mode === 'production') {
                 priority: 30,
                 reuseExistingChunk: true
             },
-            letsPlot: {
-                test: /[\\/]node_modules[\\/](.*lets-plot.*)[\\/]/,
-                name: 'lets-plot',
-                priority: 25,
-                reuseExistingChunk: true
-            },
             vendor: {
                 test: /[\\/]node_modules[\\/]/,
                 name: 'vendor',
