@@ -11,7 +11,9 @@ This release of Solawi Bid as a combined program is licensed under the
 to the extent permitted by law. Commercial use, including paid hosting, is
 permitted under these terms. No separate commercial licence is required.
 See [Attribution](ATTRIBUTION.md) for the limited section 7(b) term and
-[Component licences](COMPONENTS.md) for Apache and third-party material.
+[Component licences](COMPONENTS.md) for retained Apache portions and third-party material.
+AGPLv3-only is the default for new original project work in every directory,
+including tests, workflows, scripts and infrastructure, unless expressly licensed otherwise.
 Rights already granted for earlier versions remain in force on their terms.
 
 If you modify the program and your version supports remote network interaction,
