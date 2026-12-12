@@ -791,7 +791,7 @@ jobs:
             DIGEST=$(docker buildx imagetools inspect "$TARGET" | awk '/^Digest:/ {print $2}')
             [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
             echo "$component=$BASE/$component@$DIGEST" >> "$GITHUB_OUTPUT"
-            echo "$DIGEST" > "$RUNNER_TEMP/$component.digest" >> "$GITHUB_OUTPUT"
+            echo "$DIGEST" > "$RUNNER_TEMP/$component.digest"
 
             echo "$component published:"
             echo "  Commit: $TARGET"
