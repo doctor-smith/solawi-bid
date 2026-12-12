@@ -8,7 +8,7 @@ on:
         required: false
   push:
     branches: ['sma-647/acceptance-preflight']
-    paths: ['.github/workflows/acceptance-rehearsal.yml', 'script/release/clone.sh']
+    paths: ['.github/workflows/acceptance-rehearsal.yml', 'script/release/clone.sh', 'e2e/**/AuthorizationAcceptanceTest.kt']
 permissions:
   contents: read
   packages: read
@@ -55,6 +55,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          cache-dependency-path: '**/*.gradle.kts'
       - name: Install Chromium
         run: ./gradlew :e2e:installPlaywright --no-daemon
       - name: Exercise RA-001 and RA-002 on restored clone
