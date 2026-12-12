@@ -38,12 +38,12 @@ fun Application() = renderComposable("root") {
         when(environmentSet){
             true -> {
                 LaunchSetDeviceData(this@Store * deviceData)
+                LaunchReadVersionInfoEffect(this)
                 loadLanguage()
                 LaunchIsLoggedInEffect(this)
             }
             false -> {
                 LaunchReadEnvironmentEffect(this)
-                LaunchReadVersionInfoEffect(this)
             }
         }
         when( langLoaded() && environmentSet ) {

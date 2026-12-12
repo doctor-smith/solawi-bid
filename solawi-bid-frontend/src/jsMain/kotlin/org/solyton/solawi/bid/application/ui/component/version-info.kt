@@ -3,7 +3,6 @@ package org.solyton.solawi.bid.application.ui.component
 import androidx.compose.runtime.*
 import kotlinx.browser.window
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import org.evoleq.compose.attribute.dataId
 import org.evoleq.compose.icons.svg.SvgIcon
 import org.evoleq.math.Source
@@ -17,7 +16,6 @@ import org.jetbrains.compose.web.css.*
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
-import org.solyton.solawi.bid.application.action.readBackendVersionInfo
 import org.solyton.solawi.bid.application.data.*
 import org.solyton.solawi.bid.application.data.env.isDev
 import org.solyton.solawi.bid.application.data.env.isNonProdEnv
@@ -26,7 +24,6 @@ import org.solyton.solawi.bid.application.data.version.VersionInfo
 import org.solyton.solawi.bid.application.data.version.commit
 import org.solyton.solawi.bid.application.data.version.full.backend
 import org.solyton.solawi.bid.application.data.version.full.frontend
-import org.solyton.solawi.bid.application.data.version.getVersionInfo
 import org.solyton.solawi.bid.application.data.version.version
 import org.solyton.solawi.bid.module.style.overflow.Overflow
 import org.solyton.solawi.bid.module.style.overflow.overflow
@@ -35,25 +32,12 @@ import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun VersionInfo(storage: Storage<Application>) {
-    val scope = rememberCoroutineScope()
 
     val frontendInfo = Read(storage * versionInfo * frontend)
     val backendInfo = Read(storage * versionInfo * backend)
     val environment = Read(storage * environment)
     val username = Read(storage * userData * username)
 
-    LaunchedEffect(Unit) {
-        scope.launch {
-            (storage * actions ).read().emit( readBackendVersionInfo())
-        }
-    }
-    LaunchedEffect(Unit) {
-
-        val frontendVersionInfo = getVersionInfo()
-        println("fe-version-info: $frontendVersionInfo")
-        (storage * versionInfo * frontend).write(frontendVersionInfo)
-
-    }
 
     var opened by remember { mutableStateOf(false) }
 
