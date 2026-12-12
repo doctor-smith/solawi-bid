@@ -23,9 +23,11 @@ This notice does not change the license of the Solawi Bid application itself.
 
 Font Awesome Free retains CC BY 4.0 for icons, SIL OFL 1.1 for fonts and
 MIT for code. Preserve credits and distribute the applicable texts in
-[the bundled licence](solawi-bid-frontend/src/main/resources/assets/fontawesome/LICENSE.txt).
+the bundled licence at `solawi-bid-frontend/src/main/resources/assets/fontawesome/LICENSE.txt`
+(web path `/assets/fontawesome/LICENSE.txt`).
 
-H2 2.2.220 is available under [MPL 2.0 or EPL 1.0](https://www.h2database.com/html/license.html).
+H2 2.2.220 ([source](https://github.com/h2database/h2database/tree/version-2.2.220),
+[licence texts](LICENSES/H2-2.2.220.txt)) is available under [MPL 2.0 or EPL 1.0](https://www.h2database.com/html/license.html).
 These components retain their own licences. This list is not a full inventory.
 
 ## wait-for-it

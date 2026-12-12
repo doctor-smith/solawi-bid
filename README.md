@@ -23,11 +23,15 @@ revision is insufficient.
 
 ### Source link in the web interface
 
-Before deployment, serve the complete Corresponding Source for this running
-build at `/source/solawi-bid.tar.gz` or change the link in the frontend HTML
-template to an equivalent offer. Include the applicable additional terms.
-Verify that the response is the correct free download, including server-side
-changes, and not the SPA fallback. The build does not publish this archive.
+The app links to the public GitHub tree of the complete commit reported by
+the frontend (/version.json) and backend (/api/version). Different builds
+get separate links. The original project link alone is not a source offer.
+When deploying a fork, change the source repository in source-links.kt to
+your public fork and keep the original attribution. Before release, check
+that both revisions are available without signing in and include all
+modifications, build and installation scripts and applicable notices.
+If a revision is unavailable or incomplete, provide an equivalent complete
+source offer before deployment.
 
 ### Docker images and browser builds
 

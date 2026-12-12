@@ -75,6 +75,7 @@ COPY --from=build /build/solawi-bid-backend/build/resources/main/application.env
 COPY --from=build /build/solawi-bid-backend/build/libs/*-all.jar /app/server.jar
 COPY --from=build /build/solawi-bid-backend/build/jdbc-driver/*.jar /app/lib/
 COPY third-party/licenses/MariaDB-Connector-J-LGPL-2.1.txt /app/licenses/
+COPY --from=build /build/solawi-bid-backend/build/resources/main/META-INF/solawi-bid/ /app/licenses/solawi-bid/
 
 RUN printf '{"commit":"%s","version":"%s"}\n' \
     "$GIT_SHA" "$APPLICATION_VERSION" \

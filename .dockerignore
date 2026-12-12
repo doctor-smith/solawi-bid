@@ -10,3 +10,7 @@ docker-compose*.yml
 local.properties
 **/.env
 **/.env.e2e
+
+!ATTRIBUTION.md
+!COMPONENTS.md
+!THIRD_PARTY_NOTICES.md
