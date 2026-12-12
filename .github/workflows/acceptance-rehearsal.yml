@@ -8,7 +8,7 @@ on:
         required: false
   push:
     branches: ['sma-647/acceptance-preflight']
-    paths: ['.github/workflows/acceptance-rehearsal.yml', 'script/release/clone.sh', 'e2e/**/AuthorizationAcceptanceTest.kt']
+    paths: ['.github/actions/acceptance-clone/**', '.github/workflows/acceptance-rehearsal.yml', 'script/release/clone.sh', 'e2e/**/AuthorizationAcceptanceTest.kt']
 permissions:
   contents: read
   packages: read
@@ -43,46 +43,12 @@ jobs:
             echo "${part^^}_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/$part@$digest" >> "$GITHUB_ENV"
           done
           echo "Synthetic rehearsal only · main $sha · run $RUN" >> "$GITHUB_STEP_SUMMARY"
-      - uses: docker/login-action@v3
+      - uses: ./.github/actions/acceptance-clone
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Export, destroy, restore and verify row counts
-        run: bash script/release/clone.sh rehearse
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-          cache-dependency-path: '**/*.gradle.kts'
-      - name: Install Chromium
-        run: ./gradlew :e2e:installPlaywright --no-daemon
-      - name: Exercise RA-001 and RA-002 on restored clone
-        id: suite
-        env:
-          TEST_USER: ${{ vars.TEST_USER }}
-          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
-          ACCEPTANCE_CLONE: isolated
-          E2E_BASE_URL: http://localhost:8080
-          E2E_BACKEND_URL: http://localhost:8081
-          PARALLEL_TESTS: 'false'
-          HEADLESS: 'true'
+          mode: rehearse
+          test_user: ${{ vars.TEST_USER }}
+          test_password: ${{ secrets.TEST_USER_PASSWORD }}
+      - name: Require both real cases without publishing release evidence
         run: |
-          test -n "$TEST_USER" && test -n "$TEST_USER_PASSWORD" || exit 1
-          ./gradlew :e2e:releaseAcceptanceTest -PignoreFailuresInTests=false --no-daemon
-      - name: Remove disposable stack
-        if: always()
-        id: cleanup
-        run: |
-          bash script/release/clone.sh cleanup
-          label="com.docker.compose.project=ra-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          test -z "$(docker ps -aq --filter label=$label)"
-          test -z "$(docker volume ls -q --filter label=$label)"
-      - name: Verify real JUnit results without publishing release evidence
-        if: always() && steps.suite.outcome != 'skipped'
-        env:
-          COMPLETE: ${{ steps.suite.outcome == 'success' && steps.cleanup.outcome == 'success' }}
-        run: |
-          python3 script/release/shadow.py
-          jq -e '.source=="synthetic" and .cases["RA-001"].actual=="PASSED" and .cases["RA-002"].actual=="PASSED"' report.json
+          jq -e '.source=="synthetic" and .status=="PASSED" and .cases["RA-001"].actual=="PASSED" and .cases["RA-002"].actual=="PASSED"' report.json
+          jq -r '.cases[] | [.id, .actual] | @tsv' report.json

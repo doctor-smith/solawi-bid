@@ -88,59 +88,21 @@ runs:
             gh run download "$prev" -n "acceptance-$DATA_SOURCE" -D prior || rm -f prior/report.json
           fi
 
-      - uses: docker/login-action@v3
+      - uses: ./.github/actions/acceptance-clone
         if: inputs.config_only != 'true'
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          mode: start
+          snapshot_url: ${{ inputs.snapshot_url }}
+          test_user: ${{ inputs.test_user }}
+          test_password: ${{ inputs.test_password }}
 
-      - name: Restore sanitized snapshot and verify migrations
-        if: inputs.config_only != 'true'
-        env:
-          SNAPSHOT_URL: ${{ inputs.snapshot_url }}
+      - name: Record blocked setup
+        if: failure() && inputs.config_only != 'true'
         shell: bash
         run: |
-          bash script/release/clone.sh start
-
-      - uses: actions/setup-java@v4
-        if: inputs.config_only != 'true'
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Run every release test on the clone
-        if: inputs.config_only != 'true'
-        id: suite
-        env:
-          TEST_USER: ${{ inputs.test_user }}
-          TEST_USER_PASSWORD: ${{ inputs.test_password }}
-          ACCEPTANCE_CLONE: isolated
-          E2E_BASE_URL: http://localhost:8080
-          E2E_BACKEND_URL: http://localhost:8081
-          PARALLEL_TESTS: 'false'
-        shell: bash
-        run: |
-          test -n "$TEST_USER" && test -n "$TEST_USER_PASSWORD" || exit 1
-          ./gradlew :e2e:installPlaywright --no-daemon
-          ./gradlew :e2e:releaseAcceptanceTest -PignoreFailuresInTests=false --no-daemon --rerun-tasks > "$RUNNER_TEMP/acceptance-suite.log" 2>&1
-
-      - name: Destroy clone
-        id: cleanup
-        if: always() && inputs.config_only != 'true'
-        shell: bash
-        run: bash script/release/clone.sh cleanup
-
-      - name: Compare predictions with actual tests
-        if: always() && inputs.config_only != 'true'
-        env:
-          COMPLETE: ${{ steps.suite.outcome == 'success' && steps.cleanup.outcome == 'success'}}
-        shell: bash
-        run: |
-          # Preserve the BLOCKED report without duplicating an earlier failure.
-          python3 script/release/shadow.py || {
-            [[ "$COMPLETE" != true && "${{ steps.suite.outcome }}" != success || "${{ steps.cleanup.outcome }}" == failure ]] && jq -e '.status == "BLOCKED"' report.json >/dev/null || exit 1
-          }
+          if [[ ! -f report.json ]]; then
+            COMPLETE=false python3 script/release/shadow.py || jq -e '.status == "BLOCKED"' report.json >/dev/null
+          fi
 
       - uses: actions/upload-artifact@v4
         if: always() && inputs.config_only != 'true'

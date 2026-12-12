@@ -1,0 +1,78 @@
+name: Exercise isolated acceptance clone
+description: Restore, test, clean up and evaluate the tagged Kotlin suite
+inputs:
+  mode:
+    description: start for approved snapshots, rehearse for disposable synthetic data
+    required: true
+  snapshot_url:
+    description: Approved snapshot URL for start only
+    required: false
+  test_user:
+    description: Test owner
+    required: true
+  test_password:
+    description: Test password
+    required: true
+runs:
+  using: composite
+  steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Restore sanitized snapshot and verify migrations
+        env:
+          MODE: ${{ inputs.mode }}
+          SNAPSHOT_URL: ${{ inputs.snapshot_url }}
+        shell: bash
+        run: |
+          [[ "$MODE" == start || "$MODE" == rehearse ]]
+          bash script/release/clone.sh "$MODE"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Run every release test on the clone
+        id: suite
+        env:
+          TEST_USER: ${{ inputs.test_user }}
+          TEST_USER_PASSWORD: ${{ inputs.test_password }}
+          ACCEPTANCE_CLONE: isolated
+          E2E_BASE_URL: http://localhost:8080
+          E2E_BACKEND_URL: http://localhost:8081
+          HEADLESS: 'true'
+          PARALLEL_TESTS: 'false'
+        shell: bash
+        run: |
+          test -n "$TEST_USER" && test -n "$TEST_USER_PASSWORD" || exit 1
+          ./gradlew :e2e:installPlaywright --no-daemon
+          ./gradlew :e2e:releaseAcceptanceTest -PignoreFailuresInTests=false --no-daemon > "$RUNNER_TEMP/acceptance-suite.log" 2>&1
+
+      - name: Destroy clone
+        id: cleanup
+        if: always()
+        shell: bash
+        run: |
+          bash script/release/clone.sh cleanup
+          label="com.docker.compose.project=ra-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          containers=$(docker ps -aq --filter "label=$label")
+          volumes=$(docker volume ls -q --filter "label=$label")
+          networks=$(docker network ls -q --filter "label=$label")
+          test -z "$containers$volumes$networks"
+
+      - name: Compare predictions with actual tests
+        if: always()
+        env:
+          COMPLETE: ${{ steps.suite.outcome == 'success' && steps.cleanup.outcome == 'success'}}
+        shell: bash
+        run: |
+          # A failed setup or cleanup must remain a failed action.
+          python3 script/release/shadow.py || {
+            jq -r '.cases[] | [.id, .actual] | @tsv' report.json
+            exit 1
+          }
+
