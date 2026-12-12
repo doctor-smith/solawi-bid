@@ -65,12 +65,18 @@ rm "$tmp/clone.sql"
 # legitimate count changes explicitly rather than silently accepting a loss.
 mysql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME" |
  while read -r name; do
-   [[ "$name" =~ ^[a-zA-Z0-9_]+$ ]]
+   [[ "$name" =~ ^[a-zA-Z0-9_.\ -]+$ ]] || { echo "Unsupported table identifier" >&2; exit 1; }
    printf 'SELECT "%s", COUNT(*) FROM `%s`;\n' "$name" "$name"
  done > "$tmp/check.sql"
-test -s "$tmp/check.sql"
+test -s "$tmp/check.sql" || { echo "Snapshot contains no tables"; exit 1; }
+echo "Checking $(wc -l < "$tmp/check.sql") tables"
 mysql < "$tmp/check.sql" > "$tmp/before"
-compose up -d --wait --wait-timeout 300
+compose up -d --quiet-pull --wait --wait-timeout 300 || {
+  if [[ "$1" == rehearse ]]; then
+    compose logs --no-color solawi-bid_backend | grep -Ei 'Exception|Caused by:|ERROR' | tail -15 | cut -c1-220
+  fi
+  exit 1
+}
 mysql < "$tmp/check.sql" > "$tmp/after"
 if ! cmp -s "$tmp/before" "$tmp/after"; then
   echo 'INTEGRITY=failed' >> "$GITHUB_ENV"
