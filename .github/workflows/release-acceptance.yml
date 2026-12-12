@@ -119,7 +119,7 @@ jobs:
       - name: Compare predictions with actual tests
         if: always()
         env:
-          COMPLETE: ${{ steps.suite.outcome == 'success' && steps.cleanup.outcome == 'success' && !cancelled() }}
+          COMPLETE: ${{ steps.suite.outcome == 'success' && steps.cleanup.outcome == 'success'}}
         run: python3 script/release/shadow.py
 
       - uses: actions/upload-artifact@v4
