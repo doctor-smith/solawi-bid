@@ -314,3 +314,23 @@ tasks.register<Test>("developmentTest") {
     }
 //    finalizedBy(tasks.jacocoTestReport)
 }
+
+tasks.withType<Test>().configureEach {
+    if (name != "releaseAcceptanceTest") {
+        useJUnitPlatform { excludeTags("release-acceptance") }
+    }
+}
+
+tasks.register<Test>("releaseAcceptanceTest") {
+    group = "verification"
+    description = "Run release acceptance on a disposable clone"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("release-acceptance") }
+    reports.junitXml.required.set(true)
+    maxParallelForks = 1
+    ignoreFailures = false
+    environment("E2E_RESET_DB", "false")
+    outputs.upToDateWhen { false }
+    outputs.doNotCacheIf("Snapshot changes independently of source code") { true }
+}

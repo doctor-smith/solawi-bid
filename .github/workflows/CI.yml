@@ -676,6 +676,17 @@ jobs:
           name: candidate-${{ github.sha }}
           path: ${{ runner.temp }}/candidate
 
+      - name: Require acceptance for the exact candidate
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROOF: ${{ steps.verify.outputs.proof }}
+        run: |
+          set -euo pipefail
+          source=$(jq -r 'if .branch=="main" then "integration" else "production-clone" end' <<< "$PROOF")
+          gh run download "$(jq -r .run <<< "$PROOF")" -n "acceptance-$source" -D "$RUNNER_TEMP/evidence"
+          python3 script/release/verify_report.py
+
       - name: Download newly built frontend
         if: needs.build-Frontend.result == 'success'
         uses: actions/download-artifact@v4
@@ -966,3 +977,14 @@ jobs:
           NUMBER_OF_WORKERS: 1 # ${{ vars.NUMBER_OF_E2E_WORKERS }}
         run: |
           ./gradlew :e2e:smokeTest --no-daemon
+
+  release-acceptance:
+    needs: [publish-images, deploy, smoke-tests]
+    if: >-
+      ${{ !cancelled() && needs.publish-images.result == 'success' &&
+      ((github.ref == 'refs/heads/main' && needs.deploy.result == 'success' && needs.smoke-tests.result == 'success')
+      || startsWith(github.ref, 'refs/heads/hotfix/')) }}
+    uses: ./.github/workflows/release-acceptance.yml
+    with:
+      source: ${{ github.ref == 'refs/heads/main' && 'integration' || 'production-clone' }}
+      candidate_run: ${{ format('{0}', github.run_id) }}
