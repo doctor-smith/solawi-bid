@@ -139,7 +139,7 @@ runs:
         run: |
           # Preserve the BLOCKED report without duplicating an earlier failure.
           python3 script/release/shadow.py || {
-            [[ "${{ failure() }}" == true ]] && jq -e '.status == "BLOCKED"' report.json >/dev/null || exit 1
+            [[ "$COMPLETE" != true && "${{ steps.suite.outcome }}" != success || "${{ steps.cleanup.outcome }}" == failure ]] && jq -e '.status == "BLOCKED"' report.json >/dev/null || exit 1
           }
 
       - uses: actions/upload-artifact@v4
