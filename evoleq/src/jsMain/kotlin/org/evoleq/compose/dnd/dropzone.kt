@@ -143,7 +143,7 @@ fun readFileContent(file: File, onContentRead: (String) -> Unit) {
         }
     }
     reader.onerror = {
-        console.error("Error reading file: ${file.name}", reader.error)
+        console.error("Error reading file: ${file.name}")
     }
     reader.readAsText(file) // You can also use `readAsArrayBuffer` or `readAsDataURL`
 }
