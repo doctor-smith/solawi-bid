@@ -176,6 +176,12 @@ jobs:
               gradlew \
               gradlew.bat \
               kotlin-js-store \
+              LICENSE \
+              LICENSES \
+              ATTRIBUTION.md \
+              COMPONENTS.md \
+              THIRD_PARTY_NOTICES.md \
+              third-party/licenses \
               infrastructure/docker/Dockerfile-Frontend \
               .dockerignore; then
 
@@ -204,6 +210,12 @@ jobs:
               gradlew \
               gradlew.bat \
               kotlin-js-store \
+              LICENSE \
+              LICENSES \
+              ATTRIBUTION.md \
+              COMPONENTS.md \
+              THIRD_PARTY_NOTICES.md \
+              third-party/licenses \
               infrastructure/docker/Dockerfile-Backend \
               .dockerignore; then
 

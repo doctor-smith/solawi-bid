@@ -36,3 +36,10 @@ The backend resource `solawi-bid-backend/src/main/resources/wait-for-it.sh`
 matches [upstream](https://github.com/vishnubob/wait-for-it/tree/81b1373f17855a4dc21156cfe1694c31d7d1792e).
 Copyright (c) 2016 Giles Hall. Include the [MIT notice](LICENSES/wait-for-it-MIT.txt)
 with copies or substantial portions, including in packaged resources.
+
+## Browser JavaScript
+
+The browser distribution includes @js-joda/core (BSD-3-Clause), qrcode,
+dijkstrajs and encode-utf8 (MIT). Preserve the
+[browser component notices](LICENSES/Browser-dependencies.txt) as well as
+the generated Webpack licence files alongside their corresponding bundles.
