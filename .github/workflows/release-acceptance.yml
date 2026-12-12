@@ -39,7 +39,7 @@ jobs:
       DATA_SOURCE: ${{ inputs.source }}
       FORCE_FULL: ${{ inputs.forceFullRun }}
       CONFIG_ID: ${{ vars.ACCEPTANCE_CONFIG_ID }}
-      SNAPSHOT_SHA: ${{ inputs.source == 'integration' && vars.INT_SNAPSHOT_SHA || vars.ANON_PROD_SNAPSHOT_SHA }}
+      SNAPSHOT_SHA: ${{ vars[inputs.source == 'integration' && 'INT_SNAPSHOT_SHA' || 'ANON_PROD_SNAPSHOT_SHA'] }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -54,7 +54,21 @@ jobs:
           [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/hotfix/* ]]
           [[ "$RUN" =~ ^[0-9]+$ ]]
           [[ "$DATA_SOURCE" == integration || "$DATA_SOURCE" == production-clone ]]
-          test -n "$CONFIG_ID"
+          missing=()
+          [[ "$CONFIG_ID" =~ [^[:space:]] ]] || missing+=(ACCEPTANCE_CONFIG_ID)
+          if [[ ! "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]]; then
+            if [[ "$DATA_SOURCE" == integration ]]; then
+              missing+=(INT_SNAPSHOT_SHA)
+            else
+              missing+=(ANON_PROD_SNAPSHOT_SHA)
+            fi
+          fi
+          if (( ${#missing[@]} )); then
+            msg="ReleaseAcceptance ($DATA_SOURCE) BLOCKED - missing or invalid variables: ${missing[*]}"
+            echo "::error::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" |
             jq -e --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" '
               .event=="push" and .head_sha==$sha and .head_branch==$branch and .path==".github/workflows/CI.yml"' >/dev/null
@@ -120,7 +134,11 @@ jobs:
         if: always()
         env:
           COMPLETE: ${{ steps.suite.outcome == 'success' && steps.cleanup.outcome == 'success'}}
-        run: python3 script/release/shadow.py
+        run: |
+          # Preserve the BLOCKED report without duplicating an earlier failure.
+          python3 script/release/shadow.py || {
+            [[ "${{ failure() }}" == true ]] && jq -e '.status == "BLOCKED"' report.json >/dev/null || exit 1
+          }
 
       - uses: actions/upload-artifact@v4
         if: always()
