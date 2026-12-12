@@ -16,12 +16,11 @@ case "$1" in
     fi
     rm -f "$tmp/mysql-error" "$tmp/compose.yml" "$tmp/clone.sql" "$tmp/before" "$tmp/after" "$tmp/check.sql"
     exit 0 ;;
-  start) ;;
+  rehearse) [[ "$DATA_SOURCE" == synthetic ]] ;;
+  start) [[ "$DATA_SOURCE" == integration || "$DATA_SOURCE" == production-clone ]] ;;
   *) exit 2 ;;
 esac
 mkdir -m 700 "$tmp"
-[[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ && "$SNAPSHOT_URL" == https://* ]]
-[[ "$DATA_SOURCE" == integration || "$DATA_SOURCE" == production-clone ]]
 for component in frontend backend; do
   key="${component^^}_IMAGE"
   prefix="ghcr.io/${GITHUB_REPOSITORY,,}/$component@sha256:"
@@ -29,19 +28,33 @@ for component in frontend backend; do
   digest="${!key}"
   [[ "${digest#"$prefix"}" =~ ^[a-f0-9]{64}$ ]]
 done
-curl --fail --silent --proto '=https' --max-time 300 --output "$tmp/clone.sql" "$SNAPSHOT_URL"
-echo "$SNAPSHOT_SHA  $tmp/clone.sql" | sha256sum --check --status
-unset SNAPSHOT_URL
+if [[ "$1" == start ]]; then
+  [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ && "$SNAPSHOT_URL" == https://* ]]
+  curl --fail --silent --proto '=https' --max-time 300 --output "$tmp/clone.sql" "$SNAPSHOT_URL"
+  unset SNAPSHOT_URL
+fi
 # Derive an isolated stack from the existing E2E definition. Never run the
 # ordinary init script against a clone. Bind the browser endpoints to loopback.
 docker compose -f docker-compose.e2e.yml config --format json |
  jq --arg project "$project" '
+ .services["solawi-bid_backend"].environment.APPLICATION_OWNER_PASSWORD |= gsub("[$]"; "$") |
  .name=$project | .networks={default:{internal:true}} |
  del(.services["solawi-bid_database"].volumes,.services["solawi-bid_database"].ports,
      .services["solawi-bid_backend"].container_name) |
  .services["solawi-bid_backend"].environment.JWT_SECRET=$project |
  .services |= with_entries(.value.networks={default:null} |
    if .value.ports then .value.ports[].host_ip="127.0.0.1" else . end)' > "$tmp/compose.yml"
+if [[ "$1" == rehearse ]]; then
+  echo '::group::Initialize synthetic source and export schema and rows'
+  compose up -d --quiet-pull --wait --wait-timeout 300 solawi-bid_backend
+  compose exec -T solawi-bid_database mysqldump -uroot --single-transaction --no-tablespaces --set-gtid-purged=OFF solawi-bid > "$tmp/clone.sql"
+  test -s "$tmp/clone.sql"
+  SNAPSHOT_SHA=$(sha256sum "$tmp/clone.sql" | cut -d' ' -f1)
+  echo "SNAPSHOT_SHA=$SNAPSHOT_SHA" >> "$GITHUB_ENV"
+  compose down --volumes --remove-orphans
+  echo '::endgroup::'
+fi
+echo "$SNAPSHOT_SHA  $tmp/clone.sql" | sha256sum --check --status
 compose up -d --wait --wait-timeout 180 solawi-bid_database
 mysql < "$tmp/clone.sql" 2>"$tmp/mysql-error" || { echo "Clone import failed"; exit 1; }
 rm "$tmp/clone.sql"
