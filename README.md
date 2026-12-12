@@ -1,30 +1,42 @@
 # Solawi Auction Application
 [![Kotlin](https://img.shields.io/badge/kotlin-2.1.0.-blue.svg?logo=kotlin)](http://kotlinlang.org)
-[![Apache 2.0 License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)  
-*Open-source use under Apache 2.0; commercial use requires a separate license.*
+[![GNU AGPL v3 only](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](./LICENSE)
 
 ## Licensing
 
-This project is dual-licensed:
+Copyright 2024 Dr. Florian Schmidt
 
-1. **Open-Source License (Apache 2.0)**  
-   You may use, modify, and redistribute this project under the terms of the Apache License 2.0.  
-   See the [LICENSE](./LICENSE) file for full details.
+This release of Solawi Bid as a combined program is licensed under the
+[GNU Affero General Public License, version 3 only](LICENSE), without warranty
+to the extent permitted by law. Commercial use, including paid hosting, is
+permitted under these terms. No separate commercial licence is required.
+See [Attribution](ATTRIBUTION.md) for the limited section 7(b) term and
+[Component licences](COMPONENTS.md) for Apache and third-party material.
+Rights already granted for earlier versions remain in force on their terms.
 
-2. **Commercial License**  
-   Required for any commercial use, including deployment as a SaaS product.  
-   Commercial licenses are available on request: schmidt@alpha-structure.com
+If you modify the program and your version supports remote network interaction,
+section 13 requires a prominent offer to all users interacting with it remotely
+to obtain the Corresponding Source of your running version from a network server
+at no charge by customary means of copying software. Include your modifications
+and required build and installation scripts. A link to an unrelated upstream
+revision is insufficient.
 
+### Source link in the web interface
 
-### Docker Images
+Before deployment, serve the complete Corresponding Source for this running
+build at `/source/solawi-bid.tar.gz` or change the link in the frontend HTML
+template to an equivalent offer. Include the applicable additional terms.
+Verify that the response is the correct free download, including server-side
+changes, and not the SPA fallback. The build does not publish this archive.
 
-Docker images built by this project (frontend and backend) are used internally for deployment in this SaaS project.
+### Docker images and browser builds
 
-These images are private in GitHub Packages and are not distributed to third parties.
+When conveying covered code, including images or browser bundles, comply with
+sections 4–6 as applicable, including licence, modification notices and source
+requirements. Preserve applicable third-party notices and licence copies.
+The network obligation above also applies without distribution of an image.
 
-Since the images are used internally, Apache 2.0 obligations (including providing LICENSE or NOTICE files) do not apply.
-
-If in the future the images are made publicly available or shared with third parties, the LICENSE and NOTICE files must be included in accordance with Apache 2.0.
+Licensing and distribution guidance revised 2026-12-12.
 
 ## Running the project
 ### Setup Docker
