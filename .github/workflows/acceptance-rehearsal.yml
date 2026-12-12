@@ -1,0 +1,87 @@
+name: Isolated acceptance rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: Main push run with candidate images (blank selects latest main push)
+        type: string
+        required: false
+  push:
+    branches: ['sma-647/acceptance-preflight']
+    paths: ['.github/workflows/acceptance-rehearsal.yml', 'script/release/clone.sh']
+permissions:
+  contents: read
+  packages: read
+  actions: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DATA_SOURCE: synthetic
+      CONFIG_ID: rehearsal-v1
+      FORCE_FULL: 'true'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Load immutable images from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.candidate_run }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RUN" ]]; then
+            RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/CI.yml/runs?branch=main&event=push&per_page=1" --jq '.workflow_runs[0].id')
+          fi
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" | jq -er 'select(.event=="push" and .head_branch=="main" and .path==".github/workflows/CI.yml") | .head_sha')
+          gh run download "$RUN" -n "candidate-$sha" -D "$RUNNER_TEMP/candidate"
+          for part in frontend backend; do
+            digest=$(jq -er --arg p "$part" --arg s "$sha" 'select(.sha==$s) | .[$p]' "$RUNNER_TEMP/candidate/images.json")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "${part^^}_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/$part@$digest" >> "$GITHUB_ENV"
+          done
+          echo "Synthetic rehearsal only · main $sha · run $RUN" >> "$GITHUB_STEP_SUMMARY"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Export, destroy, restore and verify row counts
+        run: bash script/release/clone.sh rehearse
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install Chromium
+        run: ./gradlew :e2e:installPlaywright --no-daemon
+      - name: Exercise RA-001 and RA-002 on restored clone
+        id: suite
+        env:
+          TEST_USER: ${{ vars.TEST_USER }}
+          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+          ACCEPTANCE_CLONE: isolated
+          E2E_BASE_URL: http://localhost:8080
+          E2E_BACKEND_URL: http://localhost:8081
+          PARALLEL_TESTS: 'false'
+          HEADLESS: 'true'
+        run: |
+          test -n "$TEST_USER" && test -n "$TEST_USER_PASSWORD" || exit 1
+          ./gradlew :e2e:releaseAcceptanceTest -PignoreFailuresInTests=false --no-daemon
+      - name: Remove disposable stack
+        if: always()
+        id: cleanup
+        run: |
+          bash script/release/clone.sh cleanup
+          label="com.docker.compose.project=ra-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -z "$(docker ps -aq --filter label=$label)"
+          test -z "$(docker volume ls -q --filter label=$label)"
+      - name: Verify real JUnit results without publishing release evidence
+        if: always() && steps.suite.outcome != 'skipped'
+        env:
+          COMPLETE: ${{ steps.suite.outcome == 'success' && steps.cleanup.outcome == 'success' }}
+        run: |
+          python3 script/release/shadow.py
+          jq -e '.source=="synthetic" and .cases["RA-001"].actual=="PASSED" and .cases["RA-002"].actual=="PASSED"' report.json
