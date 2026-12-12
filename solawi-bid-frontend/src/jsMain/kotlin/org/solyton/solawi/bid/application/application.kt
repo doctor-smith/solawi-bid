@@ -1,3 +1,8 @@
+// Copyright 2024 Dr. Florian Schmidt
+// His original contributions here are licensed under GNU AGPL version 3 only.
+// Additional attribution term under section 7(b) in ATTRIBUTION.md at repository root.
+// Solawi Bid · Dr. Florian Schmidt · https://github.com/doctor-smith/solawi-bid
+// 2026-12-12 — Licensing notice added, implementation unchanged.
 package org.solyton.solawi.bid.application
 
 import org.evoleq.compose.Markup
