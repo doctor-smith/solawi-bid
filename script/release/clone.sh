@@ -11,6 +11,10 @@ mysql() {
 }
 case "$1" in
   cleanup)
+    if [[ -f "$tmp/relay.pid" ]]; then
+      kill "$(cat "$tmp/relay.pid")" 2>/dev/null || true
+      rm -f "$tmp/relay.pid" "$tmp/relay.log"
+    fi
     if [[ -f "$tmp/compose.yml" ]]; then
       compose down --volumes --remove-orphans
     fi
@@ -43,7 +47,7 @@ docker compose -f docker-compose.e2e.yml config --format json |
      .services["solawi-bid_backend"].container_name) |
  .services["solawi-bid_backend"].environment.JWT_SECRET=($project + "-isolated-test-only") |
  .services |= with_entries(.value.networks={default:null} |
-   if .value.ports then .value.ports[].host_ip="127.0.0.1" else . end)' > "$tmp/compose.yml"
+   del(.value.ports))' > "$tmp/compose.yml"
 if [[ "$1" == rehearse ]]; then
   echo '::group::Initialize synthetic source and export schema and rows'
   compose up -d --quiet-pull --wait --wait-timeout 300 solawi-bid_backend || {
@@ -83,4 +87,36 @@ if ! cmp -s "$tmp/before" "$tmp/after"; then
   echo 'Review changed row counts after migration'
   exit 1
 fi
+# Internal bridges do not publish Docker ports. Relay only from runner loopback.
+ip_of() {
+  docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q "solawi-bid_$1")"
+}
+front=$(ip_of frontend)
+back=$(ip_of backend)
+[[ "$front" =~ ^[0-9.]+$ && "$back" =~ ^[0-9.]+$ ]]
+python3 - "$front" "$back" > "$tmp/relay.log" 2>&1 <<'PY' &
+import asyncio, sys
+
+async def pipe(reader, writer):
+    try:
+        while chunk := await reader.read(65536):
+            writer.write(chunk)
+            await writer.drain()
+    finally:
+        writer.close()
+
+async def relay(reader, writer, host, port):
+    remote, target = await asyncio.open_connection(host, port)
+    await asyncio.gather(pipe(reader, target), pipe(remote, writer))
+
+async def main():
+    front = await asyncio.start_server(lambda r,w: relay(r,w,sys.argv[1],80), '127.0.0.1', 8080)
+    back = await asyncio.start_server(lambda r,w: relay(r,w,sys.argv[2],8080), '127.0.0.1', 8081)
+    await asyncio.gather(front.serve_forever(), back.serve_forever())
+
+asyncio.run(main())
+PY
+echo "$!" > "$tmp/relay.pid"
+curl -fsS --retry 5 --retry-connrefused --max-time 10 http://127.0.0.1:8080/login >/dev/null
+curl -fsS --max-time 10 -X OPTIONS -H 'Access-Control-Request-Method: POST' -H 'Origin: http://localhost' http://127.0.0.1:8081/login >/dev/null
 echo 'INTEGRITY=passed' >> "$GITHUB_ENV"
