@@ -928,6 +928,7 @@ jobs:
             *) echo "Invalid deployment environment for smoke tests" >&2; exit 1 ;;
           esac
           echo "E2E_BASE_URL=https://$domain" >> "$GITHUB_ENV"
+          echo "E2E_BACKEND_URL=https://api.$domain" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v5
 
