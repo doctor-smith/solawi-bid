@@ -1,0 +1,51 @@
+name: Release Acceptance self-test
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/actions/release-acceptance/**'
+      - '.github/workflows/release-acceptance*.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        source: [integration, production-clone]
+    env:
+      DATA_SOURCE: ${{ matrix.source }}
+      CONFIG_ID: synthetic
+      SNAPSHOT_SHA: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate synthetic configuration
+        uses: ./.github/actions/release-acceptance
+        with:
+          source: ${{ matrix.source }}
+          config_only: 'true'
+          snapshot_url: https://example.invalid/synthetic.sql
+          test_user: synthetic
+          test_password: synthetic
+      - name: Reject missing configuration
+        id: invalid
+        continue-on-error: true
+        uses: ./.github/actions/release-acceptance
+        env:
+          CONFIG_ID: ''
+          SNAPSHOT_SHA: ''
+        with:
+          source: ${{ matrix.source }}
+          config_only: 'true'
+          snapshot_url: https://example.invalid/synthetic.sql
+          test_user: synthetic
+          test_password: synthetic
+      - name: Require rejection and no release evidence
+        run: |
+          test "${{ steps.invalid.outcome }}" = failure
+          test ! -e report.json
