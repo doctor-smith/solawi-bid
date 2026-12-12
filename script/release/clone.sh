@@ -41,12 +41,15 @@ docker compose -f docker-compose.e2e.yml config --format json |
  .name=$project | .networks={default:{internal:true}} |
  del(.services["solawi-bid_database"].volumes,.services["solawi-bid_database"].ports,
      .services["solawi-bid_backend"].container_name) |
- .services["solawi-bid_backend"].environment.JWT_SECRET=$project |
+ .services["solawi-bid_backend"].environment.JWT_SECRET=($project + "-isolated-test-only") |
  .services |= with_entries(.value.networks={default:null} |
    if .value.ports then .value.ports[].host_ip="127.0.0.1" else . end)' > "$tmp/compose.yml"
 if [[ "$1" == rehearse ]]; then
   echo '::group::Initialize synthetic source and export schema and rows'
-  compose up -d --quiet-pull --wait --wait-timeout 300 solawi-bid_backend
+  compose up -d --quiet-pull --wait --wait-timeout 300 solawi-bid_backend || {
+    compose logs --no-color solawi-bid_backend | grep -Ei 'Exception|Caused by:|ERROR' | tail -15 | cut -c1-220
+    exit 1
+  }
   compose exec -T solawi-bid_database mysqldump -uroot --single-transaction --no-tablespaces --set-gtid-purged=OFF solawi-bid > "$tmp/clone.sql"
   test -s "$tmp/clone.sql"
   SNAPSHOT_SHA=$(sha256sum "$tmp/clone.sql" | cut -d' ' -f1)
