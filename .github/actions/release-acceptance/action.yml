@@ -30,7 +30,7 @@ runs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/hotfix/* ]]
+          [[ "${{ inputs.config_only == 'true' }}" == true || "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/hotfix/* ]]
           [[ "$DATA_SOURCE" == integration || "$DATA_SOURCE" == production-clone ]]
           missing=()
           [[ "$CONFIG_ID" =~ [^[:space:]] ]] || missing+=(ACCEPTANCE_CONFIG_ID)
