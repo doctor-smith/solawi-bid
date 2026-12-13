@@ -13,4 +13,26 @@ Use a protected ReleaseAcceptance environment limited to main and reviewed hotfi
 - The full tagged suite always runs. RA-001 compares the visible member lists of two separately created organizations using different providers. RA-002 checks persistence after a fresh login. This is initial coverage only. No claim of complete authorization or migration coverage.
 - Use one test class per matching filename and the existing annotation layout for report discovery. Unrecognized or missing results block. Reports contain metadata and outcomes only. Do not upload logs, XML or screenshots from a clone to the public repository.
 - Shadow Mode uses the previous Actions report on this branch and the full source SHA as a conservative dependency boundary. Even documentation changes invalidate predictions. Missing artifacts, changed fingerprints or failed results cause full execution. P0 and forceFullRun are mandatory. There is no actual skipping. The first implementation uses Actions artifacts with their configured retention instead of a moving registry tag. A later dependency graph or GHCR index requires a separate review.
-- For local checks run python3 -B -m unittest discover script/release. Verify the isolated setup, migration invariants, both tagged tests, report downloads and cleanup on a disposable dataset before enabling this in main. Do not point e2e-local reset commands at INT.
+- For local checks run python3 -B -m unittest discover script/release. Verify the isolated setup, migration invariants, all tagged tests, report downloads and cleanup on a disposable dataset before enabling this in main. Do not point e2e-local reset commands at INT.
+
+## Coverage on a restored clone
+
+The 36 ordinary E2E cases include framework tests. This mapping counts only observed checks. The share import method currently has its @Test commented out. Contracts here mean share subscriptions.
+
+| ID | Ordinary E2E coverage | Additional acceptance assertion |
+| --- | --- | --- |
+| RA-001 | AddMemberToOrganizationWorkflowTest | Two providers see only their own new members. |
+| RA-002 | AddMemberToOrganizationWorkflowTest | A new member remains visible after a fresh login. |
+| RA-003 | UserManagementTest and AddMemberToOrganizationWorkflowTest | Existing usernames, profiles and organization memberships survive startup. |
+| RA-004 | LoginTest and AuthenticationBoundaryTest (401 for anonymous mandate access) | Existing user-role-context and role-right-context assignments retain their IDs and mappings. |
+| RA-005 | ShareSubscriptionApprovalWorkflowTest and TransferSubscriptionOwnershipWorkflowTest | Owners, offers, share quantities, distribution points and prices are preserved. |
+| RA-006 | CreateAuctionWorkflowTest and AuctionClearanceWorkflowTest | Existing rounds, bidders and bid amounts remain associated with the same auction. |
+| RA-007 | Rollover, activation, cancellation and payment failure recovery workflows | Existing subscription status, fiscal year, authorization and mandate references remain unchanged. |
+| RA-008 | PaymentMandateAuthorizationWorkflowTest prepares accounts and checks a mandate entry | Existing accounts, holders, IBANs, collection and debtor references are preserved. |
+| RA-009 | FailedAuthorizationWorkflowTest checks subscription state | Payment amounts, dates, status, message IDs and predecessor/successor edges survive startup. No bank submission. |
+
+For a rehearsal, two ordinary Playwright workflows populate the disposable source. Synthetic SQL adds a bid and linked payments only in that source. The runner compares selected fields before export, after restore and after backend startup. For an approved external export the trusted file checksum and the post-restore snapshot are the starting point. No fixture SQL runs on a protected snapshot.
+
+The read-only projections in domains.py encode fields separately, distinguish NULL from empty and hash rows in ID order. Only aggregate fingerprints, relationship error counts and data availability flags exist in the runner's private temporary directory. They are deleted during cleanup. No field values or hashes go in report.json. The JUnit tests compare the snapshots captured before browser changes. Missing representative data (including bids or linked payments) blocks acceptance. Intentional migration changes require explicit review of these projections. These tests do not exercise a live auction, issue payment instructions or prove every API authorization path.
+
+JUnit discovers @ReleaseAcceptance only through :e2e:releaseAcceptanceTest. Every other Test task excludes the release-acceptance tag. The synthetic preparation uses :e2e:test with two explicit ordinary workflow filters. It never invokes a release case in that task.
