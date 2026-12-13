@@ -11,6 +11,11 @@ on:
       forceFullRun:
         type: boolean
         default: false
+    secrets:
+      RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER:
+        required: false
+      RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY:
+        required: false
   workflow_dispatch:
     inputs:
       source:
@@ -80,8 +85,8 @@ jobs:
           Q_HOST: ${{ vars.Q_HOST || vars.SERVER_ADDRESS }}
           Q_KNOWN_HOSTS: ${{ vars.Q_KNOWN_HOSTS }}
           Q_ATTEST_PUBLIC: ${{ vars.Q_ATTEST_PUBLIC }}
-          Q_SNAPSHOT_READER: ${{ secrets.Q_SNAPSHOT_READER }}
-          Q_SNAPSHOT_IDENTITY: ${{ secrets.Q_SNAPSHOT_IDENTITY }}
+          Q_SNAPSHOT_READER: ${{ secrets.RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER }}
+          Q_SNAPSHOT_IDENTITY: ${{ secrets.RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY }}
           CONFIG_ONLY: ${{ inputs.config_only || false }}
         run: python3 script/release/int_snapshot.py
 
