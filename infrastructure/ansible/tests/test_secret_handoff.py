@@ -45,15 +45,18 @@ class SecretHandoffTests(unittest.TestCase):
             for ref, expected in (("refs/tags/v1", "P"), ("refs/heads/main", "Q"), ("refs/heads/task", "D")):
                 with self.subTest(environment=expected):
                     output.write_text("")
-                    env = os.environ | {"GITHUB_OUTPUT": str(output), "TEST_REF": ref}
-                    script = deploy["run"].replace("${{github.ref}}", "$TEST_REF")
+                    env = os.environ | {"GITHUB_OUTPUT": str(output), "GITHUB_REF": ref}
+                    script = deploy["run"]
                     subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=ROOT, env=env, check=True)
                     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
                     self.assertEqual(values["environment"], expected)
                     output.write_text("")
                     env = os.environ | {"GITHUB_ENV": str(output), "DEPLOY_ENVIRONMENT": expected}
                     subprocess.run(["bash", "-eo", "pipefail", "-c", smoke["run"]], cwd=ROOT, env=env, check=True)
-                    self.assertEqual(output.read_text().strip(), "E2E_BASE_URL=https://" + values["frontend_domain"])
+                    self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()), {
+                        "E2E_BASE_URL": "https://" + values["frontend_domain"],
+                        "E2E_BACKEND_URL": "https://" + values["backend_domain"],
+                    })
             for invalid in ("", "X", "d"):
                 with self.subTest(environment=invalid):
                     output.write_text("")

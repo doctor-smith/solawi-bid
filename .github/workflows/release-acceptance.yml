@@ -38,8 +38,9 @@ jobs:
   acceptance:
     runs-on: ubuntu-latest
     environment: ReleaseAcceptance
-    timeout-minutes: 50
+    timeout-minutes: 95
     env:
+      INT_HANDOFF: ${{ github.ref == 'refs/heads/main' && inputs.source == 'integration' && vars.INT_HANDOFF_ENABLED == 'true' }}
       DATA_SOURCE: ${{ inputs.source }}
       FORCE_FULL: ${{ inputs.forceFullRun }}
       CONFIG_ID: ${{ vars.ACCEPTANCE_CONFIG_ID }}
@@ -55,11 +56,44 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Locate exact INT push attempt
+        if: env.INT_HANDOFF == 'true' && !inputs.config_only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.candidate_run }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RUN" ]]; then
+            RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/CI.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0].id')
+          fi
+          [[ "$RUN" =~ ^[1-9][0-9]*$ ]]
+          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" |
+            jq -er --arg sha "$GITHUB_SHA" 'select(.event=="push" and .head_branch=="main" and .head_sha==$sha and .path==".github/workflows/CI.yml") | .run_attempt')
+          [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
+          echo "CANDIDATE_RUN=$RUN" >> "$GITHUB_ENV"
+          echo "CANDIDATE_ATTEMPT=$attempt" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age apache2-utils >/dev/null
+      - name: Receive signed INT snapshot after smoke success
+        if: env.INT_HANDOFF == 'true'
+        env:
+          Q_HOST: ${{ vars.Q_HOST }}
+          Q_KNOWN_HOSTS: ${{ vars.Q_KNOWN_HOSTS }}
+          Q_ATTEST_PUBLIC: ${{ vars.Q_ATTEST_PUBLIC }}
+          Q_SNAPSHOT_READER: ${{ secrets.Q_SNAPSHOT_READER }}
+          Q_SNAPSHOT_IDENTITY: ${{ secrets.Q_SNAPSHOT_IDENTITY }}
+          CONFIG_ONLY: ${{ inputs.config_only || false }}
+        run: python3 script/release/int_snapshot.py
+
       - uses: ./.github/actions/release-acceptance
         with:
           source: ${{ inputs.source }}
-          candidate_run: ${{ inputs.candidate_run }}
+          candidate_run: ${{ env.CANDIDATE_RUN || inputs.candidate_run }}
           config_only: ${{ inputs.config_only || false }}
           snapshot_url: ${{ secrets[inputs.source == 'integration' && 'INT_SNAPSHOT_URL' || 'ANON_PROD_SNAPSHOT_URL'] }}
-          test_user: ${{ vars.ACCEPTANCE_TEST_USER }}
-          test_password: ${{ secrets.ACCEPTANCE_TEST_PASSWORD }}
+          test_user: ${{ vars[inputs.source == 'integration' && 'TEST_USER' || 'ACCEPTANCE_TEST_USER'] }}
+          test_password: ${{ secrets[inputs.source == 'integration' && 'SMOKE_TEST_USER_PASSWORD_Q' || 'ACCEPTANCE_TEST_PASSWORD'] }}
+
+      - name: Remove pending private snapshot
+        if: always()
+        run: rm -f "$RUNNER_TEMP/verified-int.sql"

@@ -33,6 +33,7 @@ runs:
           [[ "${{ inputs.config_only == 'true' }}" == true || "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/hotfix/* ]]
           [[ "$DATA_SOURCE" == integration || "$DATA_SOURCE" == production-clone ]]
           missing=()
+          if [[ "${INT_HANDOFF:-false}" != true || "${{ inputs.config_only }}" != true ]]; then
           [[ "$CONFIG_ID" =~ [^[:space:]] ]] || missing+=(ACCEPTANCE_CONFIG_ID)
           if [[ ! "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]]; then
             if [[ "$DATA_SOURCE" == integration ]]; then
@@ -41,9 +42,15 @@ runs:
               missing+=(ANON_PROD_SNAPSHOT_SHA)
             fi
           fi
-          [[ -n "$USERNAME" ]] || missing+=(ACCEPTANCE_TEST_USER)
-          [[ -n "$PASSWORD" ]] || missing+=(ACCEPTANCE_TEST_PASSWORD)
-          if [[ "$URL" != https://?* ]]; then
+          fi
+          if [[ "$DATA_SOURCE" == integration ]]; then
+            [[ -n "$USERNAME" ]] || missing+=(TEST_USER)
+            [[ -n "$PASSWORD" ]] || missing+=(SMOKE_TEST_USER_PASSWORD_Q)
+          else
+            [[ -n "$USERNAME" ]] || missing+=(ACCEPTANCE_TEST_USER)
+            [[ -n "$PASSWORD" ]] || missing+=(ACCEPTANCE_TEST_PASSWORD)
+          fi
+          if [[ "${INT_HANDOFF:-false}" != true && "$URL" != https://?* ]]; then
             if [[ "$DATA_SOURCE" == integration ]]; then
               missing+=(INT_SNAPSHOT_URL)
             else
@@ -104,10 +111,17 @@ runs:
             COMPLETE=false python3 script/release/shadow.py || jq -e '.status == "BLOCKED"' report.json >/dev/null
           fi
 
+      - name: Include signed snapshot binding for promotion
+        if: success() && env.INT_HANDOFF == 'true' && inputs.config_only != 'true'
+        shell: bash
+        run: cp "$RUNNER_TEMP/snapshot.json" "$RUNNER_TEMP/snapshot.sig" .
       - uses: actions/upload-artifact@v4
         if: always() && inputs.config_only != 'true'
         with:
           name: acceptance-${{ inputs.source }}
-          path: report.json
+          path: |
+            report.json
+            snapshot.json
+            snapshot.sig
           if-no-files-found: error
           overwrite: true

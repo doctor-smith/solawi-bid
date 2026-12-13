@@ -70,7 +70,10 @@ for component in frontend backend; do
   digest="${!key}"
   [[ "${digest#"$prefix"}" =~ ^[a-f0-9]{64}$ ]]
 done
-if [[ "$1" == start ]]; then
+if [[ "$1" == start && "${INT_HANDOFF:-false}" == true ]]; then
+  [[ "$DATA_SOURCE" == integration && "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]]
+  mv "$RUNNER_TEMP/verified-int.sql" "$tmp/clone.sql"
+elif [[ "$1" == start ]]; then
   [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ && "$SNAPSHOT_URL" == https://* ]]
   curl --fail --silent --proto '=https' --max-time 300 --output "$tmp/clone.sql" "$SNAPSHOT_URL"
   unset SNAPSHOT_URL
@@ -110,6 +113,11 @@ fi
 echo "$SNAPSHOT_SHA  $tmp/clone.sql" | sha256sum --check --status
 compose up -d --wait --wait-timeout 180 solawi-bid_database
 mysql < "$tmp/clone.sql" 2>"$tmp/mysql-error" || { echo "Clone import failed"; exit 1; }
+if [[ "$1" == start && "${INT_HANDOFF:-false}" == true ]]; then
+  affected=$(python3 script/release/int_snapshot.py "$tmp/clone.sql" | mysql 2>"$tmp/mysql-error")
+  [[ "$affected" == 1 ]] || { echo "Smoke identity not uniquely restored"; exit 1; }
+  unset TEST_USER TEST_USER_PASSWORD
+fi
 rm "$tmp/clone.sql"
 # Check all existing tables conservatively. New tables are allowed. Review
 # legitimate count changes explicitly rather than silently accepting a loss.

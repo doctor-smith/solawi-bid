@@ -1,0 +1,28 @@
+"""Verify the independently signed INT snapshot binding at promotion."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from int_snapshot import require, validate
+
+
+def verify(root, proof, public):
+    with tempfile.TemporaryDirectory() as temp:
+        key = Path(temp)/"public"
+        key.write_text(public.strip()+"\n")
+        subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin",
+                        "-inkey", key, "-in", root/"snapshot.json",
+                        "-sigfile", root/"snapshot.sig"], check=True)
+    data = json.loads((root/"snapshot.json").read_bytes())
+    report = json.loads((root/"report.json").read_bytes())
+    validate(data, proof["sha"], int(proof["run"]), int(proof["attempt"]))
+    require(report["attempt"] == str(proof["attempt"]))
+    for field in ("snapshot", "config", "receipt"):
+        require(report[field] == data[field])
+
+
+if __name__ == "__main__":
+    verify(Path(os.environ["RUNNER_TEMP"])/"evidence", json.loads(os.environ["PROOF"]),
+           os.environ["Q_ATTEST_PUBLIC"])
