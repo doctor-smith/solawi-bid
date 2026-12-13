@@ -1,4 +1,5 @@
 """Receive the signed integration snapshot for a single CI attempt."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -8,6 +9,24 @@ import subprocess
 import sys
 import tempfile
 import time
+
+
+class SnapshotError(Exception):
+    """Only fixed stage names and numeric exit codes may reach the log."""
+
+
+@contextmanager
+def stage(name):
+    try:
+        yield
+    except SnapshotError:
+        raise
+    except subprocess.CalledProcessError as error:
+        raise SnapshotError(f"{name} exited with code {error.returncode}") from None
+    except subprocess.TimeoutExpired:
+        raise SnapshotError(f"{name} timed out") from None
+    except Exception as error:
+        raise SnapshotError(f"{name} failed ({type(error).__name__})") from None
 
 
 def require(condition):
@@ -56,10 +75,17 @@ def download(folder, host, run, attempt):
                               stderr=subprocess.DEVNULL) as process:
             with process.stdout as stream:
                 if stream.peek(1):
-                    receive(stream, folder)
-                    require(process.wait() == 0)
+                    with stage("snapshot framing"):
+                        receive(stream, folder)
+                    code = process.wait()
+                    if code:
+                        raise SnapshotError(f"SSH after transfer exited with code {code}")
                     return
-            require(process.wait() == 44 and time.monotonic() < deadline)
+            code = process.wait()
+            if code != 44:
+                raise SnapshotError(f"SSH returned no snapshot (exit {code})")
+            if time.monotonic() >= deadline:
+                raise SnapshotError("snapshot unavailable after waiting (exit 44)")
         time.sleep(20)
 
 
@@ -81,27 +107,34 @@ def fetch():
         run = int(env.get("CANDIDATE_RUN") or env["GITHUB_RUN_ID"])
         attempt = int(env["CANDIDATE_ATTEMPT"])
         require(run > 0 and attempt > 0)
-        download(folder, host, run, attempt)
+        with stage("SSH download"):
+            download(folder, host, run, attempt)
         meta = folder/"snapshot.json"
-        subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin",
-                        "-inkey", folder/"public", "-in", meta, "-sigfile", folder/"snapshot.sig"],
-                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        data = json.loads(meta.read_bytes())
-        validate(data, env["GITHUB_SHA"], run, attempt)
-        require(fingerprint(folder/"snapshot.age") == data["ciphertext"])
+        with stage("snapshot signature"):
+            subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin",
+                            "-inkey", folder/"public", "-in", meta, "-sigfile", folder/"snapshot.sig"],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with stage("signed metadata and run binding"):
+            data = json.loads(meta.read_bytes())
+            validate(data, env["GITHUB_SHA"], run, attempt)
+        with stage("ciphertext checksum"):
+            require(fingerprint(folder/"snapshot.age") == data["ciphertext"])
         sql = folder/"snapshot.sql"
-        subprocess.run(["age", "-d", "-i", folder/"identity", "-o", sql, folder/"snapshot.age"],
-                       check=True, timeout=600, stderr=subprocess.DEVNULL)
-        require(fingerprint(sql) == data["snapshot"])
-        target = Path(env["RUNNER_TEMP"])/"verified-int.sql"
-        os.link(sql, target)
-        for file in ("snapshot.json", "snapshot.sig"):
-            os.link(folder/file, Path(env["RUNNER_TEMP"])/file)
-        with open(env["GITHUB_ENV"], "a") as out:
-            print("SNAPSHOT_SHA=" + data["snapshot"], file=out)
-            print("CONFIG_ID=" + data["config"], file=out)
-            print("Q_RECEIPT=" + data["receipt"], file=out)
-            print("Q_ATTEMPT=" + str(attempt), file=out)
+        with stage("snapshot decryption"):
+            subprocess.run(["age", "-d", "-i", folder/"identity", "-o", sql, folder/"snapshot.age"],
+                           check=True, timeout=600, stderr=subprocess.DEVNULL)
+        with stage("SQL checksum"):
+            require(fingerprint(sql) == data["snapshot"])
+        with stage("verified snapshot export"):
+            target = Path(env["RUNNER_TEMP"])/"verified-int.sql"
+            os.link(sql, target)
+            for file in ("snapshot.json", "snapshot.sig"):
+                os.link(folder/file, Path(env["RUNNER_TEMP"])/file)
+            with open(env["GITHUB_ENV"], "a") as out:
+                print("SNAPSHOT_SHA=" + data["snapshot"], file=out)
+                print("CONFIG_ID=" + data["config"], file=out)
+                print("Q_RECEIPT=" + data["receipt"], file=out)
+                print("Q_ATTEMPT=" + str(attempt), file=out)
 
 
 def login_sql(path):
@@ -126,8 +159,10 @@ def login_sql(path):
 if __name__ == "__main__":
     try:
         if len(sys.argv) == 1:
-            fetch()
+            with stage("INT configuration"):
+                fetch()
         else:
-            login_sql(Path(sys.argv[1]))
-    except Exception:
-        sys.exit("Integration snapshot or clone identity rejected")
+            with stage("clone identity"):
+                login_sql(Path(sys.argv[1]))
+    except SnapshotError as error:
+        sys.exit(f"INT handoff rejected: {error}")

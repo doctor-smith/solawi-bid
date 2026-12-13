@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'script/release/int_*.py'
+      - 'script/release/test_int_snapshot.py'
       - '.github/actions/release-acceptance/**'
       - '.github/workflows/release-acceptance*.yml'
 
@@ -10,6 +12,14 @@ permissions:
   contents: read
 
 jobs:
+  snapshot-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s script/release -p 'test_int_snapshot.py'
+
   config:
     runs-on: ubuntu-latest
     timeout-minutes: 5
