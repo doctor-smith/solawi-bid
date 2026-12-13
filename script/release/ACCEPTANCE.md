@@ -58,3 +58,12 @@ For a rehearsal, two ordinary Playwright workflows populate the disposable sourc
 The read-only projections in domains.py encode fields separately, distinguish NULL from empty and hash rows in ID order. Only aggregate fingerprints, relationship error counts and data availability flags exist in the runner's private temporary directory. They are deleted during cleanup. No field values or hashes go in report.json. The JUnit tests compare the snapshots captured before browser changes. Missing representative data (including bids or linked payments) blocks acceptance. Intentional migration changes require explicit review of these projections. These tests do not exercise a live auction, issue payment instructions or prove every API authorization path.
 
 JUnit discovers @ReleaseAcceptance only through :e2e:releaseAcceptanceTest. Every other Test task excludes the release-acceptance tag. The synthetic preparation uses :e2e:test with two explicit ordinary workflow filters. It never invokes a release case in that task.
+
+## INT retries
+
+For a verified main push, acceptance walks the CI job history backwards to
+the latest Deploy Application job. That deployment and the latest Smoke Tests
+at or after it must have succeeded. Retrying acceptance alone keeps the
+deployment attempt. A full rerun binds a new snapshot. Never fall back to
+older snapshots on download or verification failure. Keep the two job names
+in sync with int_attempt.py.

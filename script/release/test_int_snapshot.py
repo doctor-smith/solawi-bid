@@ -35,3 +35,59 @@ class HandoffTest(unittest.TestCase):
             self.assertIn("$2a$10$", sql)
             self.assertNotIn("synthetic-test", sql)
             self.assertNotIn("synthetic-test", str(bcrypt.call_args.args))
+
+
+class AttemptTest(unittest.TestCase):
+    deploy = ("Deploy Application", "success")
+    smoke = ("Smoke Tests", "success")
+
+    def resolve(self, *history):
+        from int_attempt import deployment_attempt
+        with patch("int_attempt.jobs_for_attempt", side_effect=lambda run, n: history[n-1]):
+            return deployment_attempt(12, len(history))
+
+    def test_partial_and_full_retries(self):
+        both = [self.deploy, self.smoke]
+        self.assertEqual(self.resolve(both, [], []), 1)
+        self.assertEqual(self.resolve([self.deploy, ("Smoke Tests", "failure")], [self.smoke]), 1)
+        self.assertEqual(self.resolve(both, both), 2)
+
+    def test_never_fall_back(self):
+        for jobs in ([self.deploy], [("Deploy Application", "failure")],
+                     [("Smoke Tests", "failure")], [self.deploy, self.deploy, self.smoke],
+                     [("Deploy Application", None)], [("Deploy Application", "skipped")]):
+            with self.assertRaises(ValueError):
+                self.resolve([self.deploy, self.smoke], jobs)
+        with self.assertRaises(ValueError):
+            self.resolve([self.smoke])
+
+    def test_jobs_api(self):
+        from int_attempt import jobs_for_attempt
+        with patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo"), patch(
+                "int_attempt.subprocess.run", return_value=Mock(
+                    stdout='["Deploy Application","success"]\n["Smoke Tests","success"]\n')) as api:
+            self.assertEqual(jobs_for_attempt(12, 3), [list(self.deploy), list(self.smoke)])
+            self.assertIn("repos/owner/repo/actions/runs/12/attempts/3/jobs?per_page=100",
+                          api.call_args.args[0])
+
+
+class DiagnosticTest(unittest.TestCase):
+    def test_sensitive_details_suppressed(self):
+        import subprocess
+        from int_snapshot import SnapshotError, stage
+        for error, expected in ((ValueError("private"), "failed"),
+                                (subprocess.CalledProcessError(1, "private"), "code 1"),
+                                (subprocess.TimeoutExpired("private", 600), "timed out")):
+            with self.assertRaisesRegex(SnapshotError, "signature.*" + expected) as caught:
+                with stage("configuration"), stage("signature"):
+                    raise error
+            self.assertNotIn("private", str(caught.exception))
+
+    def test_empty_ssh_response(self):
+        from int_snapshot import download, SnapshotError
+        with patch("int_snapshot.subprocess.Popen") as popen:
+            process = popen.return_value.__enter__.return_value
+            process.stdout.__enter__.return_value.peek.return_value = b""
+            process.wait.return_value = 255
+            with self.assertRaisesRegex(SnapshotError, "SSH.*255"):
+                download(Path("."), "example.invalid", 12, 3)

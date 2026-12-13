@@ -75,6 +75,9 @@ jobs:
           attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" |
             jq -er --arg sha "$GITHUB_SHA" 'select(.event=="push" and .head_branch=="main" and .head_sha==$sha and .path==".github/workflows/CI.yml") | .run_attempt')
           [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
+          latest=$attempt
+          attempt=$(RUN="$RUN" LATEST="$latest" python3 script/release/int_attempt.py)
+          echo "INT run $RUN, latest attempt $latest, deployment attempt $attempt"
           echo "CANDIDATE_RUN=$RUN" >> "$GITHUB_ENV"
           echo "CANDIDATE_ATTEMPT=$attempt" >> "$GITHUB_ENV"
           sudo apt-get update -qq
