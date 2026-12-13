@@ -8,7 +8,7 @@ on:
         required: false
   push:
     branches: ['sma-647/acceptance-preflight']
-    paths: ['.github/actions/acceptance-clone/**', '.github/workflows/acceptance-rehearsal.yml', 'script/release/clone.sh', 'e2e/**/AuthorizationAcceptanceTest.kt']
+    paths: ['script/release/domains.py', 'script/release/rehearsal.sql', 'e2e/**/SnapshotAcceptanceTest.kt', '.github/actions/acceptance-clone/**', '.github/workflows/acceptance-rehearsal.yml', 'script/release/clone.sh', 'e2e/**/AuthorizationAcceptanceTest.kt']
 permissions:
   contents: read
   packages: read
@@ -48,7 +48,7 @@ jobs:
           mode: rehearse
           test_user: ${{ vars.TEST_USER }}
           test_password: ${{ secrets.TEST_USER_PASSWORD }}
-      - name: Require both real cases without publishing release evidence
+      - name: Require all nine cases without publishing release evidence
         run: |
-          jq -e '.source=="synthetic" and .status=="PASSED" and .cases["RA-001"].actual=="PASSED" and .cases["RA-002"].actual=="PASSED"' report.json
+          jq -e '.source=="synthetic" and .status=="PASSED" and ([range(1;10) | "RA-00\(.)"] - (.cases | keys) | length)==0 and all(.cases[]; .actual=="PASSED")' report.json
           jq -r '.cases[] | [.id, .actual] | @tsv' report.json

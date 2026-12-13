@@ -9,84 +9,7 @@ compose() { docker compose -p "$project" -f "$tmp/compose.yml" "$@"; }
 mysql() {
   compose exec -T solawi-bid_database mysql --user=root --batch --skip-column-names --binary-mode solawi-bid "$@"
 }
-case "$1" in
-  cleanup)
-    if [[ -f "$tmp/relay.pid" ]]; then
-      kill "$(cat "$tmp/relay.pid")" 2>/dev/null || true
-      rm -f "$tmp/relay.pid" "$tmp/relay.log"
-    fi
-    if [[ -f "$tmp/compose.yml" ]]; then
-      compose down --volumes --remove-orphans
-    fi
-    rm -f "$tmp/mysql-error" "$tmp/compose.yml" "$tmp/clone.sql" "$tmp/before" "$tmp/after" "$tmp/check.sql"
-    exit 0 ;;
-  rehearse) [[ "$DATA_SOURCE" == synthetic ]] ;;
-  start) [[ "$DATA_SOURCE" == integration || "$DATA_SOURCE" == production-clone ]] ;;
-  *) exit 2 ;;
-esac
-mkdir -m 700 "$tmp"
-for component in frontend backend; do
-  key="${component^^}_IMAGE"
-  prefix="ghcr.io/${GITHUB_REPOSITORY,,}/$component@sha256:"
-  [[ "${!key}" == "$prefix"* ]]
-  digest="${!key}"
-  [[ "${digest#"$prefix"}" =~ ^[a-f0-9]{64}$ ]]
-done
-if [[ "$1" == start ]]; then
-  [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ && "$SNAPSHOT_URL" == https://* ]]
-  curl --fail --silent --proto '=https' --max-time 300 --output "$tmp/clone.sql" "$SNAPSHOT_URL"
-  unset SNAPSHOT_URL
-fi
-# Derive an isolated stack from the existing E2E definition. Never run the
-# ordinary init script against a clone. Bind the browser endpoints to loopback.
-docker compose -f docker-compose.e2e.yml config --format json |
- jq --arg project "$project" '
- .services["solawi-bid_backend"].environment.APPLICATION_OWNER_PASSWORD |= gsub("[$]"; "$") |
- .name=$project | .networks={default:{internal:true}} |
- del(.services["solawi-bid_database"].volumes,.services["solawi-bid_database"].ports,
-     .services["solawi-bid_backend"].container_name) |
- .services["solawi-bid_backend"].environment.JWT_SECRET=($project + "-isolated-test-only") |
- .services |= with_entries(.value.networks={default:null} |
-   del(.value.ports))' > "$tmp/compose.yml"
-if [[ "$1" == rehearse ]]; then
-  echo '::group::Initialize synthetic source and export schema and rows'
-  compose up -d --quiet-pull --wait --wait-timeout 300 solawi-bid_backend || {
-    compose logs --no-color solawi-bid_backend | grep -Ei 'Exception|Caused by:|ERROR' | tail -15 | cut -c1-220
-    exit 1
-  }
-  compose exec -T solawi-bid_database mysqldump -uroot --single-transaction --no-tablespaces --set-gtid-purged=OFF solawi-bid > "$tmp/clone.sql"
-  test -s "$tmp/clone.sql"
-  SNAPSHOT_SHA=$(sha256sum "$tmp/clone.sql" | cut -d' ' -f1)
-  echo "SNAPSHOT_SHA=$SNAPSHOT_SHA" >> "$GITHUB_ENV"
-  compose down --volumes --remove-orphans
-  echo '::endgroup::'
-fi
-echo "$SNAPSHOT_SHA  $tmp/clone.sql" | sha256sum --check --status
-compose up -d --wait --wait-timeout 180 solawi-bid_database
-mysql < "$tmp/clone.sql" 2>"$tmp/mysql-error" || { echo "Clone import failed"; exit 1; }
-rm "$tmp/clone.sql"
-# Check all existing tables conservatively. New tables are allowed. Review
-# legitimate count changes explicitly rather than silently accepting a loss.
-mysql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME" |
- while read -r name; do
-   [[ "$name" =~ ^[a-zA-Z0-9_.\ -]+$ ]] || { echo "Unsupported table identifier" >&2; exit 1; }
-   printf 'SELECT "%s", COUNT(*) FROM `%s`;\n' "$name" "$name"
- done > "$tmp/check.sql"
-test -s "$tmp/check.sql" || { echo "Snapshot contains no tables"; exit 1; }
-echo "Checking $(wc -l < "$tmp/check.sql") tables"
-mysql < "$tmp/check.sql" > "$tmp/before"
-compose up -d --quiet-pull --wait --wait-timeout 300 || {
-  if [[ "$1" == rehearse ]]; then
-    compose logs --no-color solawi-bid_backend | grep -Ei 'Exception|Caused by:|ERROR' | tail -15 | cut -c1-220
-  fi
-  exit 1
-}
-mysql < "$tmp/check.sql" > "$tmp/after"
-if ! cmp -s "$tmp/before" "$tmp/after"; then
-  echo 'INTEGRITY=failed' >> "$GITHUB_ENV"
-  echo 'Review changed row counts after migration'
-  exit 1
-fi
+start_relay() {
 # Internal bridges do not publish Docker ports. Relay only from runner loopback.
 ip_of() {
   docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q "solawi-bid_$1")"
@@ -119,4 +42,98 @@ PY
 echo "$!" > "$tmp/relay.pid"
 curl -fsS --retry 5 --retry-connrefused --max-time 10 http://127.0.0.1:8080/login >/dev/null
 curl -fsS --max-time 10 -X OPTIONS -H 'Access-Control-Request-Method: POST' -H 'Origin: http://localhost' http://127.0.0.1:8081/login >/dev/null
+}
+domain_snapshot() {
+  python3 script/release/domains.py sql | mysql | python3 script/release/domains.py digest > "$tmp/domains-$1"
+}
+case "$1" in
+  cleanup)
+    if [[ -f "$tmp/relay.pid" ]]; then
+      kill "$(cat "$tmp/relay.pid")" 2>/dev/null || true
+      rm -f "$tmp/relay.pid" "$tmp/relay.log"
+    fi
+    if [[ -f "$tmp/compose.yml" ]]; then
+      compose down --volumes --remove-orphans
+    fi
+    rm -f "$tmp"/domains-{source,restored,migrated}
+    rm -f "$tmp/mysql-error" "$tmp/compose.yml" "$tmp/clone.sql" "$tmp/before" "$tmp/after" "$tmp/check.sql"
+    exit 0 ;;
+  rehearse) [[ "$DATA_SOURCE" == synthetic ]] ;;
+  start) [[ "$DATA_SOURCE" == integration || "$DATA_SOURCE" == production-clone ]] ;;
+  *) exit 2 ;;
+esac
+mkdir -m 700 "$tmp"
+for component in frontend backend; do
+  key="${component^^}_IMAGE"
+  prefix="ghcr.io/${GITHUB_REPOSITORY,,}/$component@sha256:"
+  [[ "${!key}" == "$prefix"* ]]
+  digest="${!key}"
+  [[ "${digest#"$prefix"}" =~ ^[a-f0-9]{64}$ ]]
+done
+if [[ "$1" == start ]]; then
+  [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ && "$SNAPSHOT_URL" == https://* ]]
+  curl --fail --silent --proto '=https' --max-time 300 --output "$tmp/clone.sql" "$SNAPSHOT_URL"
+  unset SNAPSHOT_URL
+fi
+# Derive an isolated stack from the existing E2E definition. Never run the
+# ordinary init script against a clone. Bind the browser endpoints to loopback.
+docker compose -f docker-compose.e2e.yml config --format json |
+ jq --arg project "$project" '
+ .services["solawi-bid_backend"].environment.APPLICATION_OWNER_PASSWORD |= gsub("[$]"; "$") |
+ .name=$project | .networks={default:{internal:true}} |
+ del(.services["solawi-bid_database"].volumes,.services["solawi-bid_database"].ports,
+     .services["solawi-bid_backend"].container_name) |
+ .services["solawi-bid_backend"].environment.JWT_SECRET=($project + "-isolated-test-only") |
+ .services |= with_entries(.value.networks={default:null} |
+   del(.value.ports))' > "$tmp/compose.yml"
+if [[ "$1" == rehearse ]]; then
+  echo '::group::Initialize synthetic source and export schema and rows'
+  compose up -d --quiet-pull --wait --wait-timeout 300 || {
+    compose logs --no-color solawi-bid_backend | grep -Ei 'Exception|Caused by:|ERROR' | tail -15 | cut -c1-220
+    exit 1
+  }
+  start_relay
+  ./gradlew :e2e:test --tests '*CreateAuctionWorkflowTest' --tests '*PaymentMandateAuthorizationWorkflowTest' \
+    -PignoreFailuresInTests=false --no-daemon
+  kill "$(cat "$tmp/relay.pid")"
+  rm "$tmp/relay.pid"
+  compose stop solawi-bid_frontend solawi-bid_backend
+  mysql < script/release/rehearsal.sql
+  domain_snapshot source
+  compose exec -T solawi-bid_database mysqldump -uroot --single-transaction --no-tablespaces --set-gtid-purged=OFF solawi-bid > "$tmp/clone.sql"
+  test -s "$tmp/clone.sql"
+  SNAPSHOT_SHA=$(sha256sum "$tmp/clone.sql" | cut -d' ' -f1)
+  echo "SNAPSHOT_SHA=$SNAPSHOT_SHA" >> "$GITHUB_ENV"
+  compose down --volumes --remove-orphans
+  echo '::endgroup::'
+fi
+echo "$SNAPSHOT_SHA  $tmp/clone.sql" | sha256sum --check --status
+compose up -d --wait --wait-timeout 180 solawi-bid_database
+mysql < "$tmp/clone.sql" 2>"$tmp/mysql-error" || { echo "Clone import failed"; exit 1; }
+rm "$tmp/clone.sql"
+# Check all existing tables conservatively. New tables are allowed. Review
+# legitimate count changes explicitly rather than silently accepting a loss.
+mysql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME" |
+ while read -r name; do
+   [[ "$name" =~ ^[a-zA-Z0-9_.\ -]+$ ]] || { echo "Unsupported table identifier" >&2; exit 1; }
+   printf 'SELECT "%s", COUNT(*) FROM `%s`;\n' "$name" "$name"
+ done > "$tmp/check.sql"
+test -s "$tmp/check.sql" || { echo "Snapshot contains no tables"; exit 1; }
+echo "Checking $(wc -l < "$tmp/check.sql") tables"
+mysql < "$tmp/check.sql" > "$tmp/before"
+domain_snapshot restored
+compose up -d --quiet-pull --wait --wait-timeout 300 || {
+  if [[ "$1" == rehearse ]]; then
+    compose logs --no-color solawi-bid_backend | grep -Ei 'Exception|Caused by:|ERROR' | tail -15 | cut -c1-220
+  fi
+  exit 1
+}
+mysql < "$tmp/check.sql" > "$tmp/after"
+domain_snapshot migrated
+if ! cmp -s "$tmp/before" "$tmp/after"; then
+  echo 'INTEGRITY=failed' >> "$GITHUB_ENV"
+  echo 'Review changed row counts after migration'
+  exit 1
+fi
+start_relay
 echo 'INTEGRITY=passed' >> "$GITHUB_ENV"
