@@ -1008,3 +1008,6 @@ jobs:
     with:
       source: ${{ github.ref == 'refs/heads/main' && 'integration' || 'production-clone' }}
       candidate_run: ${{ format('{0}', github.run_id) }}
+    secrets:
+      RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER: ${{ github.ref == 'refs/heads/main' && secrets.RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER || '' }}
+      RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY: ${{ github.ref == 'refs/heads/main' && secrets.RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY || '' }}
