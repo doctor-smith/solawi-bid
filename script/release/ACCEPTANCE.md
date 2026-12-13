@@ -5,7 +5,11 @@ Stack after SMA-646. Provision the environment first. Merging this enables a req
 ## Signed integration snapshot
 
 Enable the repository variable INT_HANDOFF_ENABLED=true only after the
-protected Q adapter and snapshot provider are provisioned. The main deploy
+protected snapshot provider and pinned installation package are provisioned.
+Staging uses the existing SERVER_USER, SERVER_ADDRESS and SERVER_KEY.
+Set Q_ADAPTER_B64 as a Staging secret and Q_ADAPTER_SHA256 as its digest
+variable. The main deploy installs the adapter before capture. The installer
+prints only the producer public key and its fingerprint on success. The main deploy
 uses the verified SSH host key in Q_KNOWN_HOSTS and calls the installed
 application backup adapter synchronously before replacing containers. Its
 failure stops deployment. The existing system backup stays separate.

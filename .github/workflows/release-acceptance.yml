@@ -77,7 +77,7 @@ jobs:
       - name: Receive signed INT snapshot after smoke success
         if: env.INT_HANDOFF == 'true'
         env:
-          Q_HOST: ${{ vars.Q_HOST }}
+          Q_HOST: ${{ vars.Q_HOST || vars.SERVER_ADDRESS }}
           Q_KNOWN_HOSTS: ${{ vars.Q_KNOWN_HOSTS }}
           Q_ATTEST_PUBLIC: ${{ vars.Q_ATTEST_PUBLIC }}
           Q_SNAPSHOT_READER: ${{ secrets.Q_SNAPSHOT_READER }}
