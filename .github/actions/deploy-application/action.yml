@@ -89,7 +89,13 @@ runs:
         DEPLOY_SMTP_PASSWORD: ${{ inputs.smtp_password }}
         DEPLOY_GHCR_PAT: ${{ inputs.ghcr_pat }}
       run: |
-        trap 'rm -f "$RUNNER_TEMP/solawi-deploy-key.pem"' EXIT
+        trap 'rm -f "$RUNNER_TEMP/solawi-deploy-key.pem" "$RUNNER_TEMP/int-known-hosts"' EXIT
+        if [[ "${INT_HANDOFF:-false}" == true ]]; then
+          [[ "$ENVIRONMENT_LETTER" == Q && -n "$Q_KNOWN_HOSTS" ]]
+          printf '%s\n' "$Q_KNOWN_HOSTS" > "$RUNNER_TEMP/int-known-hosts"
+          export ANSIBLE_HOST_KEY_CHECKING=True
+          export ANSIBLE_SSH_COMMON_ARGS="-o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile=$RUNNER_TEMP/int-known-hosts"
+        fi
         ansible-galaxy install -r ./infrastructure/ansible/install-server.requirements.yml
         ansible-playbook \
         -i "$SERVER_ADDRESS," \

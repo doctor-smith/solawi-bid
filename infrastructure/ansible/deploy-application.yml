@@ -7,6 +7,7 @@
     application_owner_password: "{{ lookup('env', 'DEPLOY_APPLICATION_OWNER_PASSWORD') }}"
     smtp_password: "{{ lookup('env', 'DEPLOY_SMTP_PASSWORD') }}"
     ghcr_pat: "{{ lookup('env', 'DEPLOY_GHCR_PAT') }}"
+    use_int_handoff: "{{ environment_letter == 'Q' and lookup('env', 'INT_HANDOFF') == 'true' }}"
     backup_system_db: true
     backend_replicas: >
       {% if environment_letter == 'P' %}2{% else %}1{% endif %}
@@ -36,7 +37,20 @@
         group: root
         mode: '0755'
 
+    - name: Capture the verified application backup before replacing INT containers
+      when: use_int_handoff | bool
+      ansible.builtin.command:
+        chdir: /opt/solyton-ops
+        argv:
+          - python3
+          - -m
+          - tools.release_contract.q_host
+          - "{{ lookup('env', 'GITHUB_SHA') }}"
+          - "{{ lookup('env', 'GITHUB_RUN_ID') }}"
+          - "{{ lookup('env', 'GITHUB_RUN_ATTEMPT') }}"
+
     - name: Pre-deployment backup of solawi-bid database only
+      when: not (use_int_handoff | bool)
       community.docker.docker_container_exec:
         container: "solawi-bid_database_{{ environment_letter }}"
         command: >

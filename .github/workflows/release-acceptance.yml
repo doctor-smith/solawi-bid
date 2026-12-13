@@ -18,9 +18,13 @@ on:
         options: [integration, production-clone]
         required: true
       candidate_run:
-        description: Push CI run ID for this exact branch and SHA
+        description: Optional push run ID (defaults to latest CI push for this branch and SHA)
         type: string
-        required: true
+        required: false
+      config_only:
+        description: Check configuration only (no clone, tests or release evidence)
+        type: boolean
+        default: false
       forceFullRun:
         type: boolean
         default: false
@@ -34,98 +38,62 @@ jobs:
   acceptance:
     runs-on: ubuntu-latest
     environment: ReleaseAcceptance
-    timeout-minutes: 50
+    timeout-minutes: 95
     env:
+      INT_HANDOFF: ${{ github.ref == 'refs/heads/main' && inputs.source == 'integration' && vars.INT_HANDOFF_ENABLED == 'true' }}
       DATA_SOURCE: ${{ inputs.source }}
       FORCE_FULL: ${{ inputs.forceFullRun }}
       CONFIG_ID: ${{ vars.ACCEPTANCE_CONFIG_ID }}
-      SNAPSHOT_SHA: ${{ inputs.source == 'integration' && vars.INT_SNAPSHOT_SHA || vars.ANON_PROD_SNAPSHOT_SHA }}
+      SNAPSHOT_SHA: ${{ vars[inputs.source == 'integration' && 'INT_SNAPSHOT_SHA' || 'ANON_PROD_SNAPSHOT_SHA'] }}
     steps:
+      - name: Require main or hotfix branch
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/hotfix/* ]] || {
+            echo "::error::Select main or a hotfix branch"
+            exit 1
+          }
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
 
-      - name: Validate source and resolve candidate
+      - name: Locate exact INT push attempt
+        if: env.INT_HANDOFF == 'true' && !inputs.config_only
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.candidate_run }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/hotfix/* ]]
-          [[ "$RUN" =~ ^[0-9]+$ ]]
-          [[ "$DATA_SOURCE" == integration || "$DATA_SOURCE" == production-clone ]]
-          test -n "$CONFIG_ID"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" |
-            jq -e --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" '
-              .event=="push" and .head_sha==$sha and .head_branch==$branch and .path==".github/workflows/CI.yml"' >/dev/null
-          gh run download "$RUN" -n "candidate-$GITHUB_SHA" -D "$RUNNER_TEMP/candidate"
-          for part in frontend backend; do
-            digest=$(jq -er --arg p "$part" --arg s "$GITHUB_SHA" 'select(.sha==$s) | .[$p]' "$RUNNER_TEMP/candidate/images.json")
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-            echo "${part^^}_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/$part@$digest" >> "$GITHUB_ENV"
-          done
-          # Missing/expired evidence only prevents simulated reuse.
-          prev=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs" -f branch="$GITHUB_REF_NAME" -f per_page=100 |
-            jq -r --argjson id "$GITHUB_RUN_ID" '[.workflow_runs[] | select(.id < $id and (.path==".github/workflows/CI.yml" or .path==".github/workflows/release-acceptance.yml"))][0].id // empty') || prev=''
-          if [[ -n "$prev" ]]; then
-            gh run download "$prev" -n "acceptance-$DATA_SOURCE" -D prior || rm -f prior/report.json
+          if [[ -z "$RUN" ]]; then
+            RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/CI.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0].id')
           fi
-
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-
-      - name: Restore sanitized snapshot and verify migrations
+          [[ "$RUN" =~ ^[1-9][0-9]*$ ]]
+          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" |
+            jq -er --arg sha "$GITHUB_SHA" 'select(.event=="push" and .head_branch=="main" and .head_sha==$sha and .path==".github/workflows/CI.yml") | .run_attempt')
+          [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
+          echo "CANDIDATE_RUN=$RUN" >> "$GITHUB_ENV"
+          echo "CANDIDATE_ATTEMPT=$attempt" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age apache2-utils >/dev/null
+      - name: Receive signed INT snapshot after smoke success
+        if: env.INT_HANDOFF == 'true'
         env:
-          INT_URL: ${{ secrets.INT_SNAPSHOT_URL }}
-          PROD_URL: ${{ secrets.ANON_PROD_SNAPSHOT_URL }}
-          INT_HASH: ${{ vars.INT_SNAPSHOT_SHA }}
-        run: |
-          if [[ "$DATA_SOURCE" == integration ]]; then
-            test -n "$INT_HASH"
-            export SNAPSHOT_URL="$INT_URL"
-          else
-            export SNAPSHOT_URL="$PROD_URL"
-          fi
-          unset INT_URL PROD_URL
-          bash script/release/clone.sh start
+          Q_HOST: ${{ vars.Q_HOST || vars.SERVER_ADDRESS }}
+          Q_KNOWN_HOSTS: ${{ vars.Q_KNOWN_HOSTS }}
+          Q_ATTEST_PUBLIC: ${{ vars.Q_ATTEST_PUBLIC }}
+          Q_SNAPSHOT_READER: ${{ secrets.Q_SNAPSHOT_READER }}
+          Q_SNAPSHOT_IDENTITY: ${{ secrets.Q_SNAPSHOT_IDENTITY }}
+          CONFIG_ONLY: ${{ inputs.config_only || false }}
+        run: python3 script/release/int_snapshot.py
 
-      - uses: actions/setup-java@v4
+      - uses: ./.github/actions/release-acceptance
         with:
-          distribution: temurin
-          java-version: '21'
+          source: ${{ inputs.source }}
+          candidate_run: ${{ env.CANDIDATE_RUN || inputs.candidate_run }}
+          config_only: ${{ inputs.config_only || false }}
+          snapshot_url: ${{ secrets[inputs.source == 'integration' && 'INT_SNAPSHOT_URL' || 'ANON_PROD_SNAPSHOT_URL'] }}
+          test_user: ${{ vars[inputs.source == 'integration' && 'TEST_USER' || 'ACCEPTANCE_TEST_USER'] }}
+          test_password: ${{ secrets[inputs.source == 'integration' && 'SMOKE_TEST_USER_PASSWORD_Q' || 'ACCEPTANCE_TEST_PASSWORD'] }}
 
-      - name: Run every release test on the clone
-        id: suite
-        env:
-          TEST_USER: ${{ vars.ACCEPTANCE_TEST_USER }}
-          TEST_USER_PASSWORD: ${{ secrets.ACCEPTANCE_TEST_PASSWORD }}
-          ACCEPTANCE_CLONE: isolated
-          E2E_BASE_URL: http://localhost:8080
-          E2E_BACKEND_URL: http://localhost:8081
-          PARALLEL_TESTS: 'false'
-        run: |
-          test -n "$TEST_USER" && test -n "$TEST_USER_PASSWORD" || exit 1
-          ./gradlew :e2e:installPlaywright --no-daemon
-          ./gradlew :e2e:releaseAcceptanceTest -PignoreFailuresInTests=false --no-daemon --rerun-tasks > "$RUNNER_TEMP/acceptance-suite.log" 2>&1
-
-      - name: Destroy clone
-        id: cleanup
+      - name: Remove pending private snapshot
         if: always()
-        run: bash script/release/clone.sh cleanup
-
-      - name: Compare predictions with actual tests
-        if: always()
-        env:
-          COMPLETE: ${{ steps.suite.outcome == 'success' && steps.cleanup.outcome == 'success'}}
-        run: python3 script/release/shadow.py
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: acceptance-${{ inputs.source }}
-          path: report.json
-          if-no-files-found: error
-          overwrite: true
+        run: rm -f "$RUNNER_TEMP/verified-int.sql"

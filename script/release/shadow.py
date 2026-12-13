@@ -52,6 +52,8 @@ def report():
         previous = json.loads(Path('prior/report.json').read_text())
     except (OSError, ValueError):
         previous = {}
+    if env.get("INT_HANDOFF") == "true":
+        current.update(receipt=env.get("Q_RECEIPT"), attempt=env.get("Q_ATTEMPT"))
     cases = inventory()
     observed = {}
     for file in Path('e2e/build/test-results/releaseAcceptanceTest').glob('TEST-*.xml'):

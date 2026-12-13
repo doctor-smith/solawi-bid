@@ -681,11 +681,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PROOF: ${{ steps.verify.outputs.proof }}
+          INT_HANDOFF_ENABLED: ${{ vars.INT_HANDOFF_ENABLED }}
+          Q_ATTEST_PUBLIC: ${{ vars.Q_ATTEST_PUBLIC }}
         run: |
           set -euo pipefail
           source=$(jq -r 'if .branch=="main" then "integration" else "production-clone" end' <<< "$PROOF")
           gh run download "$(jq -r .run <<< "$PROOF")" -n "acceptance-$source" -D "$RUNNER_TEMP/evidence"
           python3 script/release/verify_report.py
+          if [[ "$source" == integration && "$INT_HANDOFF_ENABLED" == true ]]; then
+            python3 script/release/verify_int.py
+          fi
 
       - name: Download newly built frontend
         if: needs.build-Frontend.result == 'success'
@@ -877,6 +882,7 @@ jobs:
         !cancelled() &&
         !startsWith(github.ref, 'refs/heads/hotfix/') &&
         github.ref != 'refs/heads/ci/SMA-646' && github.ref != 'refs/heads/ci/SMA-647' &&
+        github.ref != 'refs/heads/sma-647/acceptance-preflight' &&
         needs.publish-images.result == 'success' &&
         needs.determine-version.result == 'success'
       }}
@@ -917,8 +923,22 @@ jobs:
         run: |
           echo "Backend: ${{ needs.publish-images.outputs.backend }}"
           echo "Frontend: ${{ needs.publish-images.outputs.frontend }}"
+      - name: Install or verify the pinned INT backup adapter
+        if: github.ref == 'refs/heads/main' && vars.INT_HANDOFF_ENABLED == 'true'
+        env:
+          SERVER_ADDRESS: ${{ vars.SERVER_ADDRESS }}
+          SERVER_USER: ${{ vars.SERVER_USER }}
+          SERVER_KEY: ${{ secrets.SERVER_KEY }}
+          Q_KNOWN_HOSTS: ${{ vars.Q_KNOWN_HOSTS }}
+          Q_ADAPTER_B64: ${{ secrets.Q_ADAPTER_B64 }}
+          Q_ADAPTER_SHA256: ${{ vars.Q_ADAPTER_SHA256 }}
+        run: bash infrastructure/ansible/install-int-adapter.sh
+
       - name: Deploy Application
         uses: ./.github/actions/deploy-application
+        env:
+          INT_HANDOFF: ${{ github.ref == 'refs/heads/main' && vars.INT_HANDOFF_ENABLED == 'true' }}
+          Q_KNOWN_HOSTS: ${{ vars.Q_KNOWN_HOSTS }}
         with:
           application_version: ${{ needs.determine-version.outputs.version }}
           environment: ${{ steps.collect-env-config.outputs.environment }}

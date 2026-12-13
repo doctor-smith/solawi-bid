@@ -44,7 +44,6 @@ class AuthorizationAcceptanceTest {
                     .setHeadless(headless)
                     .setSlowMo(slowMo)
             )
-            TestUtils().getCookie(browser, STORAGE_PATH)
         }
 
         @JvmStatic
@@ -81,6 +80,8 @@ class AuthorizationAcceptanceTest {
 
         val adminUsername = requireNotNull(System.getenv("TEST_USER")) { "TEST_USER must be set" }
         val adminPassword = requireNotNull(System.getenv("TEST_USER_PASSWORD")) { "TEST_USER_PASSWORD must be set" }
+        // Each provision logs out the owner, invalidating the previous session.
+        TestUtils().getCookie(browser, STORAGE_PATH)
         val adminUser = AdminTestUser(Username(adminUsername), Password(adminPassword), STORAGE_PATH)
 
         // 1. Admin creates Provider / Test-User
@@ -142,7 +143,11 @@ class AuthorizationAcceptanceTest {
                 page.waitForLoadingToFinish()
                 page.getByDataId("organization-management-page.organization-list.organization.$organizationName.details-button").click()
                 val members = organizations.MembersCard()
-                members.trigger().click()
+                page.waitForLoadingToFinish()
+                page.dismissStrayErrorDialogIfPresent()
+                val chevron = page.getByDataId("organization.page.members.chevron")
+                assertThat(chevron).isVisible()
+                chevron.click()
                 assertThat(members.memberRow(memberUsername)).isVisible()
                 if (foreign != null) assertThat(members.memberRow(foreign)).hasCount(0)
             }

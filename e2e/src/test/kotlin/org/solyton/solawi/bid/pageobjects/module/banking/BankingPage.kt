@@ -219,10 +219,18 @@ class BankingPage(private val page: Page) {
         val modal = page.getByDataId("banking.upsert-bank-account.modal")
         PlaywrightAssertions.assertThat(modal).isVisible()
 
-        // fill search box
-        page.getByDataId("banking.bank-account.upsert-with-user-search.form.search-input").fill(username)
+        val form = "banking.bank-account.upsert-with-user-search.form"
+        val search = modal.getByDataId("$form.search-input")
+        search.fill(username)
+        search.press("Enter")
 
-        modal.getByText(username, Locator.GetByTextOptions().setExact(true)).click()
+        val result = modal.getByText(username, Locator.GetByTextOptions().setExact(true))
+        val select = modal.locator("[data-id^='$form.search-list.select.']")
+        PlaywrightAssertions.assertThat(select).hasCount(1)
+        PlaywrightAssertions.assertThat(result).isVisible()
+        val userId = requireNotNull(select.getAttribute("data-id")).removePrefix("$form.search-list.select.")
+        select.click()
+        PlaywrightAssertions.assertThat(modal.getByDataId("$form.search-list.deselect.$userId")).isVisible()
 
         page.locator("#account-holder").fill(accountHolder)
         page.locator("#iban").fill(iban)
