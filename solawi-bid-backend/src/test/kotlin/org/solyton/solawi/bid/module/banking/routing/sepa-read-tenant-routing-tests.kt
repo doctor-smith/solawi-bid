@@ -106,14 +106,22 @@ class SepaReadTenantRoutingTests {
     fun legacyAccountAccessAndProviderAccessReturnEachPaymentOnce() = runBlocking {
         testApplication {
             val database = useApplicationTestDatabase()
-            transaction(database) {
-                val (_, source, _) = seedBanking()
+            val token = client.getTestToken(SOURCE_USER)
+            val (providers, bank, _) = transaction(database) {
+                val fixture = seedBanking()
+                val source = fixture.source
                 val creditor = UUID.fromString(source.legalEntityId.value)
                 val account = assertNotNull(BankAccountEntity.findById(UUID.fromString(source.debtorAccountId.value)))
                 createBankAccountAccessor(creditor, account)
                 val payments = readPaymentsByLegalEntity(creditor)
                 assertEquals(listOf(source.paymentId.value), payments.map { it.id.value.toString() })
+                seedPaymentLink(source)
+                fixture
             }
+            val links = client.fetchSepa(
+                "payment-links/by-legal-entity", token, providers.source.contextId, "legal_entity" to bank.legalEntityId.value
+            ).success<SepaPaymentLinks>()
+            assertEquals(listOf(bank.paymentId), links.all.map { it.predecessorId })
         }
     }
 
