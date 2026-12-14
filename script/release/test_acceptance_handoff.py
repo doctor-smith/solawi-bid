@@ -1,0 +1,79 @@
+"""Check the real Actions wiring without reading any credentials."""
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+import yaml
+
+
+def load(path):
+    root = Path(__file__).resolve().parents[2] / ".github"
+    return yaml.load((root / path).read_text(), Loader=yaml.BaseLoader)
+
+
+def run_step(script, **env):
+    return subprocess.run(["bash", "-eu", "-c", script], env=env,
+                          text=True, capture_output=True)
+
+
+workflow = load("workflows/release-acceptance.yml")
+steps = workflow["jobs"]["acceptance"]["steps"]
+action = load("actions/release-acceptance/action.yml")["runs"]["steps"]
+
+
+class AcceptanceHandoff(unittest.TestCase):
+    def test_explicit_caller_contract(self):
+        caller = load("workflows/CI.yml")["jobs"]["release-acceptance"]
+        main = "github.ref == 'refs/heads/main'"
+        signed = main + " && vars.INT_HANDOFF_ENABLED == 'true'"
+        hotfix = "startsWith(github.ref, 'refs/heads/hotfix/')"
+        guards = {
+            "SMOKE_TEST_USER_PASSWORD_Q": main,
+            "RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER": signed,
+            "RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY": signed,
+            "INT_SNAPSHOT_URL": main + " && vars.INT_HANDOFF_ENABLED != 'true'",
+            "ANON_PROD_SNAPSHOT_URL": hotfix,
+            "ACCEPTANCE_TEST_PASSWORD": hotfix,
+        }
+        self.assertEqual(set(workflow["on"]["workflow_call"]["secrets"]), set(guards))
+        self.assertEqual(caller["secrets"], {
+            key: "${{ " + guard + " && secrets." + key + " || '' }}"
+            for key, guard in guards.items()
+        })
+
+    def test_password_reaches_clone_and_suite(self):
+        inputs = next(s["with"] for s in steps if s.get("uses") == "./.github/actions/release-acceptance")
+        self.assertEqual(inputs["test_password"],
+                         "${{ secrets[inputs.source == 'integration' && 'SMOKE_TEST_USER_PASSWORD_Q' || 'ACCEPTANCE_TEST_PASSWORD'] }}")
+        clone = next(s for s in action if s.get("uses") == "./.github/actions/acceptance-clone")
+        for key in ("test_user", "test_password", "snapshot_url"):
+            self.assertEqual(clone["with"][key], "${{ inputs." + key + " }}")
+        nested = load("actions/acceptance-clone/action.yml")["runs"]["steps"]
+        suite = next(s for s in nested if s.get("id") == "suite")
+        self.assertEqual(suite["env"]["TEST_USER_PASSWORD"], "${{ inputs.test_password }}")
+
+    def test_signed_preflight(self):
+        check = next(s for s in steps if "HAS_PASSWORD" in s.get("env", {}))
+        receive = next(s for s in steps if "int_snapshot.py" in s.get("run", ""))
+        self.assertLess(steps.index(check), steps.index(receive))
+        self.assertEqual(check["if"], "env.INT_HANDOFF == 'true'")
+        self.assertEqual(check["env"]["HAS_PASSWORD"], "${{ secrets.SMOKE_TEST_USER_PASSWORD_Q != '' }}")
+        for user, password, missing in (("true", "true", None), ("true", "false", "SMOKE_TEST_USER_PASSWORD_Q"),
+                                        ("false", "true", "TEST_USER")):
+            result = run_step(check["run"], HAS_USER=user, HAS_PASSWORD=password)
+            self.assertEqual(result.returncode, int(bool(missing)), result.stderr)
+            if missing:
+                self.assertIn(missing, result.stdout)
+
+    def test_signed_configuration_needs_password_but_no_url(self):
+        script = re.sub(r"\$\{\{ inputs.config_only.*?\}\}", "false", action[0]["run"])
+        for password in ("", "fixture-password"):
+            result = run_step(script, INT_HANDOFF="true", DATA_SOURCE="integration",
+                              GITHUB_REF="refs/heads/main", CONFIG_ID="fixture",
+                              SNAPSHOT_SHA="a" * 64, URL="", USERNAME="fixture",
+                              PASSWORD=password, GITHUB_STEP_SUMMARY="/dev/null")
+            self.assertEqual(result.returncode, int(not password), result.stderr)
+            self.assertNotIn("fixture-password", result.stdout + result.stderr)
+            if not password:
+                self.assertIn("SMOKE_TEST_USER_PASSWORD_Q", result.stdout)
