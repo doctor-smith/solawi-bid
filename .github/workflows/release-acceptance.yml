@@ -16,6 +16,14 @@ on:
         required: false
       RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY:
         required: false
+      SMOKE_TEST_USER_PASSWORD_Q:
+        required: false
+      INT_SNAPSHOT_URL:
+        required: false
+      ANON_PROD_SNAPSHOT_URL:
+        required: false
+      ACCEPTANCE_TEST_PASSWORD:
+        required: false
   workflow_dispatch:
     inputs:
       source:
@@ -61,6 +69,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check INT credentials before waiting for a snapshot
+        if: env.INT_HANDOFF == 'true'
+        env:
+          HAS_USER: ${{ vars.TEST_USER != '' }}
+          HAS_PASSWORD: ${{ secrets.SMOKE_TEST_USER_PASSWORD_Q != '' }}
+        run: |
+          missing=()
+          [[ "$HAS_USER" == true ]] || missing+=(TEST_USER)
+          [[ "$HAS_PASSWORD" == true ]] || missing+=(SMOKE_TEST_USER_PASSWORD_Q)
+          if (( ${#missing[@]} )); then
+            echo "::error::ReleaseAcceptance (integration) BLOCKED - missing: ${missing[*]}"
+            exit 1
+          fi
+
       - name: Locate exact INT push attempt
         if: env.INT_HANDOFF == 'true' && !inputs.config_only
         env:
@@ -98,7 +120,7 @@ jobs:
           source: ${{ inputs.source }}
           candidate_run: ${{ env.CANDIDATE_RUN || inputs.candidate_run }}
           config_only: ${{ inputs.config_only || false }}
-          snapshot_url: ${{ secrets[inputs.source == 'integration' && 'INT_SNAPSHOT_URL' || 'ANON_PROD_SNAPSHOT_URL'] }}
+          snapshot_url: ${{ env.INT_HANDOFF != 'true' && secrets[inputs.source == 'integration' && 'INT_SNAPSHOT_URL' || 'ANON_PROD_SNAPSHOT_URL'] || '' }}
           test_user: ${{ vars[inputs.source == 'integration' && 'TEST_USER' || 'ACCEPTANCE_TEST_USER'] }}
           test_password: ${{ secrets[inputs.source == 'integration' && 'SMOKE_TEST_USER_PASSWORD_Q' || 'ACCEPTANCE_TEST_PASSWORD'] }}
 
