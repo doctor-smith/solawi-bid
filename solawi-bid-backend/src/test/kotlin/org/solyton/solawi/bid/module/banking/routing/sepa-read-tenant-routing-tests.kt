@@ -26,6 +26,7 @@ import org.solyton.solawi.bid.module.banking.data.api.SepaMandates
 import org.solyton.solawi.bid.module.banking.data.api.SepaPaymentLinks
 import org.solyton.solawi.bid.module.banking.repository.createBankAccountAccessor
 import org.solyton.solawi.bid.module.banking.repository.createPayment
+import org.solyton.solawi.bid.module.banking.repository.readPaymentsByLegalEntity
 import org.solyton.solawi.bid.module.banking.repository.validatedPayment
 import org.solyton.solawi.bid.module.banking.schema.BankAccountEntity
 import org.solyton.solawi.bid.module.banking.schema.SepaPaymentEntity
@@ -98,6 +99,21 @@ class SepaReadTenantRoutingTests {
             assertEquals(HttpStatusCode.Forbidden, forbidden.status)
             val own = client.fetchSepa(path, token, context, "legal_entity" to source.legalEntityId.value)
             assertEquals(listOf(source.paymentId), own.success<SepaPaymentLinks>().all.map { it.predecessorId })
+        }
+    }
+
+    @Api @Test
+    fun legacyAccountAccessAndProviderAccessReturnEachPaymentOnce() = runBlocking {
+        testApplication {
+            val database = useApplicationTestDatabase()
+            transaction(database) {
+                val (_, source, _) = seedBanking()
+                val creditor = UUID.fromString(source.legalEntityId.value)
+                val account = assertNotNull(BankAccountEntity.findById(UUID.fromString(source.debtorAccountId.value)))
+                createBankAccountAccessor(creditor, account)
+                val payments = readPaymentsByLegalEntity(creditor)
+                assertEquals(listOf(source.paymentId.value), payments.map { it.id.value.toString() })
+            }
         }
     }
 
