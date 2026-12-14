@@ -22,7 +22,10 @@ import org.solyton.solawi.bid.module.application.routing.*
 import org.solyton.solawi.bid.module.banking.data.api.SepaCollections
 import org.solyton.solawi.bid.module.banking.data.api.SepaMandates
 import org.solyton.solawi.bid.module.banking.data.api.SepaPaymentLinks
+import org.solyton.solawi.bid.module.banking.repository.createBankAccountAccessor
 import org.solyton.solawi.bid.module.banking.repository.createPayment
+import org.solyton.solawi.bid.module.banking.repository.validatedPayment
+import org.solyton.solawi.bid.module.banking.schema.BankAccountEntity
 import org.solyton.solawi.bid.module.banking.schema.SepaPaymentEntity
 import org.solyton.solawi.bid.module.banking.schema.SepaPaymentLinkEntity
 import org.solyton.solawi.bid.module.banking.schema.SuccessorKind
@@ -74,6 +77,11 @@ class SepaReadTenantRoutingTests {
             val token = client.getTestToken(SOURCE_USER)
             val (providers, source, destination) = transaction(database) {
                 seedBanking().also {
+                    // Both debtor accounts are accessible, but only one creditor owns the requested links.
+                    createBankAccountAccessor(
+                        UUID.fromString(it.source.legalEntityId.value),
+                        assertNotNull(BankAccountEntity.findById(UUID.fromString(it.destination.debtorAccountId.value)))
+                    )
                     seedPaymentLink(it.source)
                     seedPaymentLink(it.destination)
                 }
@@ -137,6 +145,32 @@ class SepaReadTenantRoutingTests {
             val destinationLinks = client.fetchSepa(path, destinationToken, providers.source.contextId).success<SepaPaymentLinks>()
             assertEquals(listOf(source.paymentId), sourceLinks.all.map { it.predecessorId })
             assertEquals(listOf(destination.paymentId), destinationLinks.all.map { it.predecessorId })
+        }
+    }
+
+    @Api @Test
+    fun legacyCrossCreditorSuccessorIsHiddenEvenForTheSameDebtor() = runBlocking {
+        testApplication {
+            val database = useApplicationTestDatabase()
+            val token = client.getTestToken(SOURCE_USER)
+            val providers = transaction(database) {
+                val (providers, source, destination) = seedBanking()
+                val original = validatedPayment(UUID.fromString(source.paymentId.value))
+                val foreign = validatedPayment(UUID.fromString(destination.paymentId.value))
+                foreign.mandate.debtorBankAccount = original.mandate.debtorBankAccount
+                SepaPaymentLinkEntity.new {
+                    predecessor = original
+                    successor = foreign
+                    kind = SuccessorKind.RETRY
+                    createdBy = UUID_ZERO
+                }
+                assertEquals(null, original.retrySuccessor)
+                providers
+            }
+            val links = client.fetchSepa(
+                "payment-links/personal", token, providers.source.contextId
+            ).success<SepaPaymentLinks>()
+            assertEquals(0, links.all.size)
         }
     }
 

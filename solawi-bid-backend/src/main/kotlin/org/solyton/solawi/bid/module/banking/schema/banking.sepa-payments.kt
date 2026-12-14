@@ -55,20 +55,35 @@ class SepaPayment(id: EntityID<UUID>) : UUIDEntity(id), AuditableEntity<UUID> {
 
     var message by SepaMessage optionalReferencedOn SepaPayments.messageId
 
+    internal fun belongsToCreditor(entityId: UUID): Boolean =
+        collection.creditorIdentifier.legalEntity.id.value == entityId &&
+            mandate.creditorIdentifier.legalEntity.id.value == entityId
+
+    internal fun hasConsistentCreditor(): Boolean {
+        val entityId = collection.creditorIdentifier.legalEntity.id
+        return mandate.creditorIdentifier.legalEntity.id == entityId &&
+            message?.let { it.creditorIdentifier.legalEntity.id == entityId } != false
+    }
+
+    internal fun sharesCreditorWith(other: SepaPayment): Boolean {
+        val entityId = collection.creditorIdentifier.legalEntity.id.value
+        return belongsToCreditor(entityId) && other.belongsToCreditor(entityId)
+    }
+
     val nextPeriodSuccessor: SepaPayment?
         get() = SepaPaymentLink.find {
             (SepaPaymentLinks.predecessorId eq this@SepaPayment.id) and (SepaPaymentLinks.kind eq SuccessorKind.NEXT_PERIOD)
-        }.firstOrNull()?.successor
+        }.firstOrNull { sharesCreditorWith(it.successor) }?.successor
 
     val retrySuccessor: SepaPayment?
         get() = SepaPaymentLink.find {
             (SepaPaymentLinks.predecessorId eq this@SepaPayment.id) and (SepaPaymentLinks.kind eq SuccessorKind.RETRY)
-        }.firstOrNull()?.successor
+        }.firstOrNull { sharesCreditorWith(it.successor) }?.successor
 
     val mergeSuccessor: SepaPayment?
         get() = SepaPaymentLink.find {
             (SepaPaymentLinks.predecessorId eq this@SepaPayment.id) and (SepaPaymentLinks.kind eq SuccessorKind.MERGE)
-        }.firstOrNull()?.successor
+        }.firstOrNull { sharesCreditorWith(it.successor) }?.successor
 
     override var createdAt: DateTime by SepaPayments.createdAt
     override var createdBy: UUID by SepaPayments.createdBy
