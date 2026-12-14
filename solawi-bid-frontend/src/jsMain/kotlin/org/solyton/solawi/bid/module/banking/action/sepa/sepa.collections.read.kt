@@ -1,15 +1,11 @@
 package org.solyton.solawi.bid.module.banking.action.sepa
 
 import org.evoleq.compose.Markup
-import org.evoleq.math.contraMap
-import org.evoleq.optics.lens.times
 import org.evoleq.optics.storage.Action
 import org.evoleq.optics.storage.suffixed
 import org.solyton.solawi.bid.module.banking.data.api.ApiSepaCollections
 import org.solyton.solawi.bid.module.banking.data.api.ReadSepaCollectionsByLegalEntity
 import org.solyton.solawi.bid.module.banking.data.application.BankingApplication
-import org.solyton.solawi.bid.module.banking.data.application.sepaModule
-import org.solyton.solawi.bid.module.banking.data.sepa.sepaCollections
 import org.solyton.solawi.bid.module.banking.data.toDomainType
 import org.solyton.solawi.bid.module.values.LegalEntityId
 
@@ -27,5 +23,7 @@ fun readPersonalSepaCollections(
         )
     )},
     endPoint = ReadSepaCollectionsByLegalEntity::class,
-    writer = (sepaModule * sepaCollections).set contraMap { collections -> collections.all.map { it.toDomainType() } }
+    writer = sepaWriter(legalEntityId) { response ->
+        copy(sepaCollections = response.all.map { it.toDomainType() })
+    }
 )

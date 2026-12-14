@@ -57,7 +57,7 @@ private fun Transaction.createProviderBanking(provider: Provider, debtorUserId: 
         accountType = AccountType.DEBTOR
         createdBy = UUID_ZERO
     }
-    createBankAccountAccessor(entity.id.value, debtorAccount)
+    createBankAccountAccessor(provider.organizationId, debtorAccount)
     val creditorId = CreditorIdentifierId(creditor.id.value.toString())
     val accountId = BankAccountId(account.id.value.toString())
     val collection = createSepaCollection(

@@ -92,7 +92,8 @@ internal class SepaWriteTenantRoutingTests {
 
         @JvmStatic
         fun crossCreditorLinks() = mutations().filter {
-            it.path == "payments/create-ad-hoc" || it.scenario == "foreign target message"
+            it.path == "payments/create-ad-hoc" || it.scenario == "foreign target message" ||
+                it.scenario == "foreign message after valid update"
         }
 
         @JvmStatic
@@ -155,6 +156,12 @@ internal class SepaWriteTenantRoutingTests {
             },
             mutation(HttpMethod.Patch, "payments/update", "foreign target message") { (_, source, destination) ->
                 paymentUpdate(source).copy(sepaMessageId = destination.messageId)
+            },
+            mutation(HttpMethod.Patch, "payments/update-many", "foreign message after valid update") { (_, source, destination) ->
+                UpdateSepaPayments(listOf(
+                    paymentUpdate(source),
+                    paymentUpdate(destination).copy(sepaMessageId = source.messageId)
+                ))
             },
             mutation(HttpMethod.Patch, "payments/update-many", "mixed payment providers") { (_, source, destination) ->
                 UpdateSepaPayments(listOf(paymentUpdate(source), paymentUpdate(destination)))

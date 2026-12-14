@@ -16,6 +16,8 @@ import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.joda.time.LocalDate
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.solyton.solawi.bid.Api
 import org.solyton.solawi.bid.module.application.application.useApplicationTestDatabase
 import org.solyton.solawi.bid.module.application.routing.*
@@ -80,6 +82,10 @@ class SepaReadTenantRoutingTests {
                     // Both debtor accounts are accessible, but only one creditor owns the requested links.
                     createBankAccountAccessor(
                         UUID.fromString(it.source.legalEntityId.value),
+                        assertNotNull(BankAccountEntity.findById(UUID.fromString(it.destination.debtorAccountId.value)))
+                    )
+                    createBankAccountAccessor(
+                        it.providers.source.organizationId,
                         assertNotNull(BankAccountEntity.findById(UUID.fromString(it.destination.debtorAccountId.value)))
                     )
                     seedPaymentLink(it.source)
@@ -148,8 +154,9 @@ class SepaReadTenantRoutingTests {
         }
     }
 
-    @Api @Test
-    fun legacyCrossCreditorSuccessorIsHiddenEvenForTheSameDebtor() = runBlocking {
+    @Api @ParameterizedTest
+    @EnumSource(SuccessorKind::class)
+    fun legacyCrossCreditorSuccessorIsHiddenEvenForTheSameDebtor(linkKind: SuccessorKind) = runBlocking {
         testApplication {
             val database = useApplicationTestDatabase()
             val token = client.getTestToken(SOURCE_USER)
@@ -161,10 +168,12 @@ class SepaReadTenantRoutingTests {
                 SepaPaymentLinkEntity.new {
                     predecessor = original
                     successor = foreign
-                    kind = SuccessorKind.RETRY
+                    kind = linkKind
                     createdBy = UUID_ZERO
                 }
                 assertEquals(null, original.retrySuccessor)
+                assertEquals(null, original.nextPeriodSuccessor)
+                assertEquals(null, original.mergeSuccessor)
                 providers
             }
             val links = client.fetchSepa(
