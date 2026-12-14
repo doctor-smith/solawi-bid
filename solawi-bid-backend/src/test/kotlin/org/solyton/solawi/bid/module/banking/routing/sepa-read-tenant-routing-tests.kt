@@ -113,15 +113,17 @@ class SepaReadTenantRoutingTests {
                 val creditor = UUID.fromString(source.legalEntityId.value)
                 val account = assertNotNull(BankAccountEntity.findById(UUID.fromString(source.debtorAccountId.value)))
                 createBankAccountAccessor(creditor, account)
-                val payments = readPaymentsByLegalEntity(creditor)
-                assertEquals(listOf(source.paymentId.value), payments.map { it.id.value.toString() })
-                seedPaymentLink(source)
                 fixture
+            }
+            transaction(database) {
+                val payments = readPaymentsByLegalEntity(UUID.fromString(bank.legalEntityId.value))
+                assertEquals(listOf(bank.paymentId.value), payments.map { it.id.value.toString() }, "stored payments")
+                seedPaymentLink(bank)
             }
             val links = client.fetchSepa(
                 "payment-links/by-legal-entity", token, providers.source.contextId, "legal_entity" to bank.legalEntityId.value
             ).success<SepaPaymentLinks>()
-            assertEquals(listOf(bank.paymentId), links.all.map { it.predecessorId })
+            assertEquals(listOf(bank.paymentId), links.all.map { it.predecessorId }, "API links")
         }
     }
 
