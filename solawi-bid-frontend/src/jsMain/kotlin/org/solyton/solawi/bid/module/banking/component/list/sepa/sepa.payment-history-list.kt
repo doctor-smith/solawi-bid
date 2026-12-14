@@ -104,11 +104,10 @@ fun SepaPaymentHistoryList(
 
     // stores the filter state
     var filter by remember { mutableStateOf(HistoryFilter()) }
-    var filteredPeriodicPayments by remember { mutableStateOf(periodicPayments) }
     var sortOrder by remember { mutableStateOf(HistorySortOrder())}
 
-    LaunchedEffect(filter, periodicPayments, sortOrder){
-        filteredPeriodicPayments = periodicPayments.filter {
+    val filteredPeriodicPayments = remember(filter, periodicPayments, sortOrder) {
+        periodicPayments.filter {
             filter applyTo it
         }.sortedBy(sortOrder)
     }
