@@ -145,6 +145,11 @@ fun BankingApplicationForOrganizationsPage(storage: Storage<Application>, provid
     val texts = (bankingApplicationStorage * i18N * language * component(BankingLangComponent.BankingForOrganizationsPage))
 
     LaunchedEffect(providerId) {
+        if (legalEntity.read().partyId.value != providerId.value) {
+            (bankingApplicationStorage * sepaModule).write(SepaModule())
+            (bankingApplicationStorage * creditorIdentifier).write(null)
+            legalEntity.write(LegalEntity.default)
+        }
         launch {
             storage * userIso * userActions dispatch userQuery(
                 query("user") {
@@ -179,7 +184,7 @@ fun BankingApplicationForOrganizationsPage(storage: Storage<Application>, provid
     }
     LaunchedEffectOnSource(Read(legalEntity)) {
         val legalEntityId = legalEntity.read().legalEntityId
-        if(legalEntityId.value != NIL_UUID) {
+        if (legalEntityId.value != NIL_UUID && legalEntity.read().partyId.value == providerId.value) {
             launch {
                 bankingApplicationActions dispatch readFiscalYears(legalEntityId.value)
             }
@@ -266,12 +271,17 @@ fun BankingApplicationForOrganizationsPage(storage: Storage<Application>, provid
             deviceType
         )
 
-        SepaCollections(
-            bankingApplicationStorage,
-            providerId,
-            scope,
-            deviceType
-        )
+        val currentEntity = legalEntity.read()
+        if (currentEntity.partyId.value == providerId.value) {
+            key(currentEntity.legalEntityId) {
+                SepaCollections(
+                    bankingApplicationStorage,
+                    providerId,
+                    scope,
+                    deviceType
+                )
+            }
+        }
     }
     }
 }

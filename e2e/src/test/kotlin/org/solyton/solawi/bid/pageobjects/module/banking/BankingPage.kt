@@ -65,6 +65,9 @@ class BankingPage(private val page: Page) {
             const val BASE_ID = "banking.page.sepa-collections"
         }
 
+        fun collectionKey(key: String): Locator =
+            locator.getByText(key, Locator.GetByTextOptions().setExact(true))
+
         override fun trigger(): Locator {
             return locator.getByDataId("${BASE_ID}.chevron")
         }

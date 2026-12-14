@@ -924,6 +924,11 @@ fun Transaction.updateSepaMessageStatus(modifierId: UUID, paymentIds: List<UUID>
  * Read all payments for a given legal entity.
  */
 fun Transaction.readPaymentsByLegalEntity(legalEntityId: UUID): List<SepaPaymentEntity> {
+    // Banking uses the provider ID for account access. Older entries can use the legal entity ID.
+    val partyId = validatedLegalEntity(legalEntityId).partyId
+    val accounts = BankAccountAccessorsTable.select(BankAccountAccessorsTable.bankAccountId).where {
+        BankAccountAccessorsTable.accessorId inList listOf(legalEntityId, partyId)
+    }
     // A debtor can grant account access to multiple creditors.
     val creditors = CreditorIdentifiersTable.select(CreditorIdentifiersTable.id).where {
         CreditorIdentifiersTable.legalEntityId eq legalEntityId
@@ -932,11 +937,8 @@ fun Transaction.readPaymentsByLegalEntity(legalEntityId: UUID): List<SepaPayment
         SepaMandatesTable, JoinType.INNER, SepaPaymentsTable.mandateId, SepaMandatesTable.id
     ).join(
         SepaCollectionsTable, JoinType.INNER, SepaPaymentsTable.collectionId, SepaCollectionsTable.id
-    ).join(
-        BankAccountAccessorsTable, JoinType.INNER,
-        SepaMandatesTable.debtorBankAccountId, BankAccountAccessorsTable.bankAccountId
     ).select(SepaPaymentsTable.columns).where {
-        (BankAccountAccessorsTable.accessorId eq legalEntityId) and
+        (SepaMandatesTable.debtorBankAccountId inSubQuery accounts) and
             (SepaMandatesTable.creditorIdentifierId inSubQuery creditors) and
             (SepaCollectionsTable.creditorIdentifierId inSubQuery creditors)
     }

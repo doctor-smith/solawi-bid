@@ -14,6 +14,7 @@ import org.solyton.solawi.bid.module.banking.exception.SepaException
 import org.solyton.solawi.bid.module.banking.schema.*
 import org.solyton.solawi.bid.module.banking.service.generateMessageId
 import org.solyton.solawi.bid.module.banking.service.updateSepaReferenceAmount
+import org.solyton.solawi.bid.module.permission.PermissionException
 import org.solyton.solawi.bid.module.permission.repository.createChild
 import org.solyton.solawi.bid.module.permission.repository.createRootContext
 import org.solyton.solawi.bid.module.permission.schema.*
@@ -64,11 +65,11 @@ class SepaPaymentTests {
     private fun Transaction.setupMandateAndCollection(
         collectionKey: String = "COLLECTION KEY",
         sequenceType: SepaSequenceType = SepaSequenceType.FRST,
+        creditorId: String = "DE98ZZZ12345678901",
+        creditorIban: IBAN = IBAN("DE89370400440532013000"),
     ): Pair<SepaMandateEntity, SepaCollectionEntity> {
-        val creditorId = "DE98ZZZ12345678901"
         val creditorName = "Kreditinstitut Mustermann"
         val creditorBic = BIC("COBADEFFXXX")
-        val creditorIban = IBAN("DE89370400440532013000")
         val user = UserEntity.new {
             username = "user-${UUID.randomUUID()}"
             password = "fjdkal"
@@ -1210,5 +1211,70 @@ class SepaPaymentTests {
         assertFailsWith<SepaException.Payment.StateTransitionForbidden> {
             deletePayments(listOf(deletablePayment.id.value, confirmedPayment.id.value))
         }
+    }
+
+    @DbFunctional @Test
+    fun `a mixed batch cannot partially attach or move payments between creditors`() = runSimpleH2Test(*tables) {
+        createRootContext("APPLICATION").createChild("ORGANIZATION")
+        val (mandate, collection) = setupMandateAndCollection()
+        val (otherMandate, otherCollection) = setupMandateAndCollection(
+            "SECOND", creditorId = "DE98ZZZ09999999999", creditorIban = IBAN("DE02100100100006820101")
+        )
+        val own = createPayment(UUID_ZERO, mandate.id.value, collection.id.value, 10.0, LocalDate.now())
+        val foreign = createPayment(UUID_ZERO, otherMandate.id.value, otherCollection.id.value, 20.0, LocalDate.now())
+        fun messageFor(owner: SepaCollectionEntity) = SepaMessageEntity.new {
+            createdBy = UUID_ZERO
+            creditorIdentifier = owner.creditorIdentifier
+            creditorAccount = owner.creditorAccount
+            messageId = generateMessageId()
+            executionDate = DateTime.now()
+            status = SepaMessageStatus.CREATED
+            numberOfPayments = 0
+            totalAmount = 0.0
+        }
+        val original = messageFor(collection)
+        val target = messageFor(collection)
+        val other = messageFor(otherCollection)
+        flushCache()
+        val both = listOf(own.id.value, foreign.id.value)
+        val single = listOf(own.id.value)
+
+        assertFailsWith<PermissionException.AccessDenied> {
+            addPaymentsToMessage(UUID_ZERO, original.id.value, both)
+        }
+        flushCache()
+        assertNull(own.message)
+        assertNull(foreign.message)
+        assertEquals(0.0, original.totalAmount)
+
+        addPaymentsToMessage(UUID_ZERO, original.id.value, single)
+        addPaymentsToMessage(UUID_ZERO, other.id.value, listOf(foreign.id.value))
+        flushCache()
+        assertFailsWith<PermissionException.AccessDenied> {
+            movePaymentsToMessage(UUID_ZERO, target.id.value, both)
+        }
+        assertFailsWith<PermissionException.AccessDenied> {
+            removePaymentsFromMessage(UUID_ZERO, original.id.value, both)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            removePaymentsFromMessage(UUID_ZERO, target.id.value, single)
+        }
+        flushCache()
+        assertEquals(original.id, own.message?.id)
+        assertEquals(other.id, foreign.message?.id)
+        assertEquals(10.0, original.totalAmount)
+        assertEquals(20.0, other.totalAmount)
+        assertEquals(0.0, target.totalAmount)
+
+        movePaymentsToMessage(UUID_ZERO, target.id.value, single)
+        flushCache()
+        assertEquals(target.id, own.message?.id)
+        assertEquals(10.0, target.totalAmount)
+        assertEquals(0.0, original.totalAmount)
+        removePaymentsFromMessage(UUID_ZERO, target.id.value, single)
+        flushCache()
+        assertNull(own.message)
+        assertEquals(0.0, target.totalAmount)
+        assertEquals(other.id, foreign.message?.id)
     }
 }
