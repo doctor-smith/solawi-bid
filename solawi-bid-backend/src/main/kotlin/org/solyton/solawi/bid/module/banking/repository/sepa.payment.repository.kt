@@ -16,6 +16,7 @@ import org.solyton.solawi.bid.module.banking.schema.*
 import org.solyton.solawi.bid.module.banking.service.SepaMessageGenerationResult
 import org.solyton.solawi.bid.module.banking.service.generateE2ETransactionId
 import org.solyton.solawi.bid.module.banking.service.generatePain008Xml
+import org.solyton.solawi.bid.module.permission.PermissionException
 import org.solyton.solawi.bid.module.values.LegalEntityId
 import java.util.*
 
@@ -121,6 +122,9 @@ fun Transaction.createPayment(
     if(sepaMandate.status != MandateStatus.ACTIVE) throw SepaException.Payment.CannotCreate( "Mandate must be active" )
 
     val sepaCollection = validatedSepaCollection(sepaCollectionId)
+    if (sepaMandate.creditorIdentifier.legalEntity.id != sepaCollection.creditorIdentifier.legalEntity.id) {
+        throw PermissionException.AccessDenied
+    }
     val defaultSequenceType = sepaCollection.sequenceType
     val template = readSepaPaymentTemplateByMandateAndCollection(sepaMandateId, sepaCollectionId)?: createSepaPaymentTemplate(
         creator, sepaMandate, amount, sepaCollection
@@ -178,7 +182,13 @@ fun Transaction.createAdHocPayment(
     executionDate: LocalDate,
     predecessorId: UUID? = null,
 ): SepaPaymentEntity {
-    val ignoreOldPayments = predecessorId != null
+    val predecessor = predecessorId?.let { id ->
+        val payment = validatedPayment(id)
+        val creditor = validatedSepaCollection(sepaCollectionId).creditorIdentifier.legalEntity
+        if (!payment.hasConsistentCreditor() || !payment.belongsToCreditor(creditor.id.value)) throw PermissionException.AccessDenied
+        payment
+    }
+    val ignoreOldPayments = predecessor != null
     val newPayment = createPayment(
         creator,
         sepaMandateId,
@@ -188,8 +198,7 @@ fun Transaction.createAdHocPayment(
         ignoreOldPayments
     )
 
-    if(predecessorId != null) {
-        val predecessor = validatedPayment(predecessorId)
+    if (predecessor != null) {
         SepaPaymentLinkEntity.new {
             createdBy = creator
             this.predecessor = predecessor
@@ -260,6 +269,10 @@ fun Transaction.updatePayment(
     message: SepaMessage? = null,
 ): SepaPaymentEntity {
     val payment = validatedPayment(sepaPaymentId)
+
+    if (!payment.hasConsistentCreditor() ||
+        (message != null && !payment.belongsToCreditor(message.creditorIdentifier.legalEntity.id.value))
+    ) throw PermissionException.AccessDenied
 
     val amountChanged = payment.amount != amount
     val executionDateChanged = payment.executionDate != executionDate
@@ -405,6 +418,9 @@ fun Transaction.createSuccessorOfPayment(
     payment: SepaPaymentEntity,
     kind: SuccessorKind
 ): SepaPaymentEntity {
+    if (!payment.hasConsistentCreditor()) {
+        throw PermissionException.AccessDenied
+    }
     if(payment.mandate.status != MandateStatus.ACTIVE) throw SepaException.Payment.CannotCreate("Mandate must be active")
     val allowedStatuses = listOf(
         PaymentExecutionStatus.CONFIRMED,
@@ -653,6 +669,7 @@ fun Transaction.generateSepaMessageForCollection(
         sepaPaymentIds?.contains(it.id.value) ?: true
     }
 
+    if (createdPayments.any { !it.hasConsistentCreditor() }) throw PermissionException.AccessDenied
     if (createdPayments.isEmpty()) throw SepaException.Message.NoCreatedPayments()
     if(sepaPaymentIds != null) require(createdPayments.map { it.id.value }.distinct().size == sepaPaymentIds.size){ "All created payments must be found"}
     if(executionDate == null) require(createdPayments.map { it.executionDate }.distinct().size == 1)
@@ -907,23 +924,21 @@ fun Transaction.updateSepaMessageStatus(modifierId: UUID, paymentIds: List<UUID>
  * Read all payments for a given legal entity.
  */
 fun Transaction.readPaymentsByLegalEntity(legalEntityId: UUID): List<SepaPaymentEntity> {
+    // A debtor can grant account access to multiple creditors.
+    val creditors = CreditorIdentifiersTable.select(CreditorIdentifiersTable.id).where {
+        CreditorIdentifiersTable.legalEntityId eq legalEntityId
+    }
     val query = SepaPaymentsTable.join(
-        otherTable = SepaMandatesTable, 
-        onColumn = SepaPaymentsTable.mandateId,
-        otherColumn = SepaMandatesTable.id,
-        joinType = JoinType.INNER
+        SepaMandatesTable, JoinType.INNER, SepaPaymentsTable.mandateId, SepaMandatesTable.id
     ).join(
-        otherTable = BankAccountsTable, 
-        onColumn = SepaMandatesTable.debtorBankAccountId,
-        otherColumn = BankAccountsTable.id,
-        joinType = JoinType.INNER
+        SepaCollectionsTable, JoinType.INNER, SepaPaymentsTable.collectionId, SepaCollectionsTable.id
     ).join(
-        otherTable = BankAccountAccessorsTable, 
-        onColumn = BankAccountsTable.id,
-        otherColumn = BankAccountAccessorsTable.bankAccountId,
-        joinType = JoinType.INNER
+        BankAccountAccessorsTable, JoinType.INNER,
+        SepaMandatesTable.debtorBankAccountId, BankAccountAccessorsTable.bankAccountId
     ).select(SepaPaymentsTable.columns).where {
-        BankAccountAccessorsTable.accessorId eq legalEntityId
+        (BankAccountAccessorsTable.accessorId eq legalEntityId) and
+            (SepaMandatesTable.creditorIdentifierId inSubQuery creditors) and
+            (SepaCollectionsTable.creditorIdentifierId inSubQuery creditors)
     }
 
     return SepaPaymentEntity.wrapRows(query).toList()
@@ -962,7 +977,7 @@ fun Transaction.readSepaPaymentLinksByUser(userId: UUID): List<SepaPaymentLinkEn
     val payments = readPaymentsByUser(userId).map { it.id.value }
     return SepaPaymentLinkEntity.find {
         SepaPaymentLinks.successorId inList payments and (SepaPaymentLinks.predecessorId inList payments)
-    }.toList()
+    }.filter { it.predecessor.sharesCreditorWith(it.successor) }
 }
 
 fun Transaction.addHistoryEntry(
@@ -1061,6 +1076,13 @@ fun Transaction.updateSepaMessage(
     message.modifiedAt = now()
 }
 
+private fun List<SepaPaymentEntity>.requireMessageCreditor(message: SepaMessageEntity) {
+    val creditorId = message.creditorIdentifier.legalEntity.id.value
+    if (any { !it.hasConsistentCreditor() || !it.belongsToCreditor(creditorId) }) {
+        throw PermissionException.AccessDenied
+    }
+}
+
 fun Transaction.addPaymentsToMessage(
     modifier: UUID,
     messageId: UUID,
@@ -1073,6 +1095,7 @@ fun Transaction.addPaymentsToMessage(
 
     val payments = SepaPaymentEntity.find { SepaPayments.id inList paymentIds }.toList()
     require(payments.size == paymentIds.size) { "All payments must be found" }
+    payments.requireMessageCreditor(message)
     require(payments.all { it.message == null }) { "All payments must not have messages" }
 
 
@@ -1099,6 +1122,7 @@ fun Transaction.movePaymentsToMessage(
     val payments = SepaPaymentEntity.find { SepaPayments.id inList paymentIds }.toList()
 
     require(payments.size == paymentIds.size) { "All payments must be found" }
+    payments.requireMessageCreditor(message)
     require(payments.none { it.message == null }) { "All payments must have messages" }
 
     payments.forEach {
@@ -1131,7 +1155,8 @@ fun Transaction.removePaymentsFromMessage(
 
     val payments = SepaPaymentEntity.find { SepaPayments.id inList paymentIds }.toList()
     require(payments.size == paymentIds.size) { "All payments must be found" }
-    require(payments.all { it.message != null }) { "All payments must not have messages" }
+    payments.requireMessageCreditor(message)
+    require(payments.all { it.message == message }) { "All payments must belong to this message" }
 
 
     payments.forEach {

@@ -176,10 +176,10 @@ fun ApiMandateStatus.toDomainType(): MandateStatus = when(this) {
 }
 
 
-fun SizedIterable<SepaPaymentEntity>.toApiType(): ApiSepaPayments? = when{
-    empty() -> null
-    else -> ApiSepaPayments(map { it.toApiType() })
-}
+fun SizedIterable<SepaPaymentEntity>.toApiType(): ApiSepaPayments? =
+    filter { it.hasConsistentCreditor() }.takeIf { it.isNotEmpty() }?.let { payments ->
+        ApiSepaPayments(payments.map { it.toApiType() })
+    }
 
 fun SepaPaymentEntity.toApiType(): ApiSepaPayment = ApiSepaPayment(
     sepaPaymentId = SepaPaymentId(id.value.toString()),
