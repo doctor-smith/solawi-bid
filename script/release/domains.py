@@ -1,5 +1,7 @@
 """Read a consistent snapshot from stdin. Never write business values or per-row hashes."""
 import hashlib
+from pathlib import Path
+import re
 import sys
 
 # Each projection is sorted on its unique id. NULL, empty and binary UUIDs stay distinct.
@@ -63,12 +65,20 @@ INVALID = {
 }
 
 
-def sql():
+def sql(verified_additions=()):
+    # RA-004 checks preservation of every original assignment. Only startup.py
+    # can authorize new rows, after comparing all old IDs and complete tuples.
+    if len(verified_additions) > 5 or any(not re.fullmatch('[A-F0-9]{32}', i) for i in verified_additions):
+        raise ValueError("Invalid verified assignments")
     yield "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;"
     for domain, tables in GROUPS.items():
         for table, columns in tables.items():
             cells = ",".join(f"IFNULL(HEX(CAST(`{c}` AS BINARY)),'-')" for c in columns.split())
-            yield f"SELECT '{domain}', '{table}', SHA2(CONCAT_WS(':',{cells}),256) FROM `{table}` ORDER BY id;"
+            predicate = ""
+            if table == "user_role_context" and verified_additions:
+                ids = ",".join(f"'{i}'" for i in verified_additions)
+                predicate = f" WHERE HEX(id) NOT IN ({ids})"
+            yield f"SELECT '{domain}', '{table}', SHA2(CONCAT_WS(':',{cells}),256) FROM `{table}`{predicate} ORDER BY id;"
         yield f"SELECT '{domain}', 'invalid', COUNT(*) FROM {INVALID[domain]};"
     yield "SELECT 'sepa','invalid',COUNT(*) FROM sepa_payments p LEFT JOIN sepa_mandates m ON p.mandate_id=m.id LEFT JOIN sepa_collections c ON p.collection_id=c.id WHERE m.id IS NULL OR c.id IS NULL;"
     yield "COMMIT;"
@@ -95,5 +105,6 @@ def summarize(rows):
 
 
 if __name__ == "__main__":
-    for result in sql() if sys.argv[1] == "sql" else summarize(sys.stdin):
+    additions = Path(sys.argv[2]).read_text().splitlines() if len(sys.argv) == 3 else ()
+    for result in sql(additions) if sys.argv[1] == "sql" else summarize(sys.stdin):
         print(result)

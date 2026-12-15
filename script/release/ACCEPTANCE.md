@@ -105,7 +105,7 @@ The 36 ordinary E2E cases include framework tests. This mapping counts only obse
 
 For a rehearsal, two ordinary Playwright workflows populate the disposable source. Synthetic SQL adds a bid and linked payments only in that source. The runner compares selected fields before export, after restore and after backend startup. For an approved external export the trusted file checksum and the post-restore snapshot are the starting point. No fixture SQL runs on a protected snapshot.
 
-The read-only projections in domains.py encode fields separately, distinguish NULL from empty and hash rows in ID order. Only aggregate fingerprints, relationship error counts and data availability flags exist in the runner's private temporary directory. They are deleted during cleanup. No field values or hashes go in report.json. The JUnit tests compare the snapshots captured before browser changes. Missing representative data (including bids or linked payments) blocks acceptance. Intentional migration changes require explicit review of these projections. These tests do not exercise a live auction, issue payment instructions or prove every API authorization path.
+The read-only projections in domains.py encode fields separately, distinguish NULL from empty and hash rows in ID order. The domain reports contain only aggregate fingerprints, relationship error counts and data availability flags. They are deleted during cleanup. No field values or hashes go in report.json. The JUnit tests compare the snapshots captured before browser changes. Missing representative data (including bids or linked payments) blocks acceptance. Intentional migration changes require explicit review of these projections. These tests do not exercise a live auction, issue payment instructions or prove every API authorization path.
 
 JUnit discovers @ReleaseAcceptance only through :e2e:releaseAcceptanceTest. Every other Test task excludes the release-acceptance tag. The synthetic preparation uses :e2e:test with two explicit ordinary workflow filters. It never invokes a release case in that task.
 
@@ -117,3 +117,23 @@ at or after it must have succeeded. Retrying acceptance alone keeps the
 deployment attempt. A full rerun binds a new snapshot. Never fall back to
 older snapshots on download or verification failure. Keep the two job names
 in sync with int_attempt.py.
+
+
+## Reviewed startup changes for signed INT clones
+
+The isolated backend uses the same login as the restored smoke identity.
+The signed ID must already hold OWNER at the APPLICATION root. Before and
+after startup, startup.py resolves the internal management application and
+its four reviewed default module contexts in that tree. It checks every
+existing role assignment including its ID. Only missing OWNER assignments
+for this user and those five contexts may be added. RA-004 compares every
+original assignment and all role/right mappings. The reference checks
+still cover the full table. Remove this transitional allowance when
+SMA-655 moves provisioning into a versioned migration.
+
+Preserve all existing migration records. Only 1794778994025 and
+1794780961715 can be added. Verify the two required SHARE_MANAGEMENT
+dependencies and optional SEPA and DATEV flags. Review future migrations
+explicitly. All other existing table counts must match. Temporary IDs and
+migration details stay in the private runner directory until comparison
+or cleanup. The log identifies changed tables without publishing counts.
