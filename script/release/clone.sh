@@ -44,7 +44,7 @@ curl -fsS --retry 5 --retry-connrefused --max-time 10 http://127.0.0.1:8080/logi
 curl -fsS --max-time 10 -X OPTIONS -H 'Access-Control-Request-Method: POST' -H 'Origin: http://localhost' http://127.0.0.1:8081/login >/dev/null
 }
 domain_snapshot() {
-  python3 script/release/domains.py sql | mysql | python3 script/release/domains.py digest > "$tmp/domains-$1"
+  python3 script/release/domains.py sql "${@:2}" | mysql | python3 script/release/domains.py digest > "$tmp/domains-$1"
 }
 case "$1" in
   cleanup)
@@ -55,6 +55,7 @@ case "$1" in
     if [[ -f "$tmp/compose.yml" ]]; then
       compose down --volumes --remove-orphans
     fi
+    rm -f "$tmp"/startup-{before,after,added}
     rm -f "$tmp"/domains-{source,restored,migrated}
     rm -f "$tmp/mysql-error" "$tmp/compose.yml" "$tmp/clone.sql" "$tmp/before" "$tmp/after" "$tmp/check.sql"
     exit 0 ;;
@@ -63,6 +64,7 @@ case "$1" in
   *) exit 2 ;;
 esac
 mkdir -m 700 "$tmp"
+clone_owner=
 for component in frontend backend; do
   key="${component^^}_IMAGE"
   prefix="ghcr.io/${GITHUB_REPOSITORY,,}/$component@sha256:"
@@ -72,6 +74,9 @@ for component in frontend backend; do
 done
 if [[ "$1" == start && "${INT_HANDOFF:-false}" == true ]]; then
   [[ "$DATA_SOURCE" == production-clone && "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]]
+  # Keep the backend bootstrap bound to the same pseudonymized login as the suite.
+  [[ -n "$TEST_USER" && "$TEST_USER" != *'$'* ]]
+  clone_owner=$TEST_USER
   mv "$RUNNER_TEMP/verified-production.sql" "$tmp/clone.sql"
 elif [[ "$1" == start ]]; then
   [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ && "$SNAPSHOT_URL" == https://* ]]
@@ -81,7 +86,8 @@ fi
 # Derive an isolated stack from the existing E2E definition. Never run the
 # ordinary init script against a clone. Bind the browser endpoints to loopback.
 docker compose -f docker-compose.e2e.yml config --format json |
- jq --arg project "$project" '
+ jq --arg project "$project" --arg owner "${clone_owner:-}" '
+ if $owner != "" then .services["solawi-bid_backend"].environment.APPLICATION_OWNER_USERNAME=$owner else . end |
  .services["solawi-bid_backend"].environment.APPLICATION_OWNER_PASSWORD |= gsub("[$]"; "$") |
  .name=$project | .networks={default:{internal:true}} |
  del(.services["solawi-bid_database"].volumes,.services["solawi-bid_database"].ports,
@@ -117,6 +123,8 @@ if [[ "$1" == start && "${INT_HANDOFF:-false}" == true ]]; then
   affected=$(python3 script/release/int_snapshot.py "$tmp/clone.sql" | mysql 2>"$tmp/mysql-error")
   [[ "$affected" == 1 ]] || { echo "Smoke identity not uniquely restored"; exit 1; }
   unset TEST_USER TEST_USER_PASSWORD
+  owner_id=$(tail -n 1 "$tmp/clone.sql" | sed -n 's/^-- smoke-id //p')
+  [[ "$owner_id" =~ ^([A-F0-9]{32}|[A-F0-9]{72})$ ]]
 fi
 rm "$tmp/clone.sql"
 # Check all existing tables conservatively. New tables are allowed. Review
@@ -129,6 +137,9 @@ mysql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DA
 test -s "$tmp/check.sql" || { echo "Snapshot contains no tables"; exit 1; }
 echo "Checking $(wc -l < "$tmp/check.sql") tables"
 mysql < "$tmp/check.sql" > "$tmp/before"
+if [[ -n "$clone_owner" ]]; then
+  python3 script/release/startup.py sql "$owner_id" before | mysql > "$tmp/startup-before"
+fi
 domain_snapshot restored
 compose up -d --quiet-pull --wait --wait-timeout 300 || {
   if [[ "$1" == rehearse ]]; then
@@ -137,11 +148,21 @@ compose up -d --quiet-pull --wait --wait-timeout 300 || {
   exit 1
 }
 mysql < "$tmp/check.sql" > "$tmp/after"
-domain_snapshot migrated
-if ! cmp -s "$tmp/before" "$tmp/after"; then
-  echo 'INTEGRITY=failed' >> "$GITHUB_ENV"
-  echo 'Review changed row counts after migration'
-  exit 1
+if [[ -n "$clone_owner" ]]; then
+  python3 script/release/startup.py sql "$owner_id" after | mysql > "$tmp/startup-after"
+  if ! python3 script/release/startup.py "$tmp" > "$tmp/startup-added"; then
+    echo 'INTEGRITY=failed' >> "$GITHUB_ENV"
+    exit 1
+  fi
+  domain_snapshot migrated "$tmp/startup-added"
+  rm -f "$tmp"/startup-{before,after,added}
+else
+  domain_snapshot migrated
+  if ! cmp -s "$tmp/before" "$tmp/after"; then
+    echo 'INTEGRITY=failed' >> "$GITHUB_ENV"
+    echo 'Review changed row counts after migration'
+    exit 1
+  fi
 fi
 start_relay
 echo 'INTEGRITY=passed' >> "$GITHUB_ENV"
