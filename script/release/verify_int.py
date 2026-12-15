@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from int_snapshot import require, validate
+from int_snapshot import require, validate, verify_producer
 
 
 def verify(root, proof, public):
@@ -18,6 +18,7 @@ def verify(root, proof, public):
     data = json.loads((root/"snapshot.json").read_bytes())
     report = json.loads((root/"report.json").read_bytes())
     validate(data, proof["sha"], int(proof["run"]), int(proof["attempt"]))
+    verify_producer(data, os.environ["PROD_EXPORT_PUBLIC"], os.environ["PROD_EXPORT_POLICY_SHA"])
     require(report["attempt"] == str(proof["attempt"]))
     for field in ("snapshot", "config", "receipt"):
         require(report[field] == data[field])

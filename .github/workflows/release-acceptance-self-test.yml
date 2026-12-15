@@ -54,6 +54,7 @@ jobs:
         env:
           CONFIG_ID: ''
           SNAPSHOT_SHA: ''
+          DATA_SOURCE: integration
         with:
           source: production-clone
           config_only: 'true'
