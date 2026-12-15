@@ -32,3 +32,17 @@ tail -n 3 "$work/result" | openssl pkey -pubin -outform DER > "$work/public.der"
 openssl pkey -pubin -inform DER -in "$work/public.der" -outform PEM
 printf 'Producer public key SHA-256: '
 sha256sum "$work/public.der" | cut -d' ' -f1
+
+# A plain installer call remains available for initial policy review.
+if [[ ${1:-} == export ]]; then
+  [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+  ssh -T -F /dev/null -i "$work/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+    -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+    -o "UserKnownHostsFile=$work/hosts" -o ConnectTimeout=15 "$SERVER_USER@$SERVER_ADDRESS" \
+    "cd /opt/solyton-ops && sudo -n /usr/bin/python3 -EsB -m tools.release_contract.production_export export $GITHUB_SHA $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT" \
+    </dev/null >"$work/stages" 2>"$work/diagnostics" || {
+      echo "::error::Production clone preparation failed after INT smoke. Check host policy, adapter and restore."
+      grep -Ex 'P export: (consistent application dump|schema approval check|masking|isolated restore and table counts|encryption and signature)' "$work/stages" || true
+      exit 1
+    }
+fi

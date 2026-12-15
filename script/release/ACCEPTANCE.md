@@ -8,19 +8,19 @@ Enable the repository variable INT_HANDOFF_ENABLED=true only after the
 protected snapshot provider and pinned installation package are provisioned.
 Staging uses the existing SERVER_USER, SERVER_ADDRESS and SERVER_KEY.
 Set Q_ADAPTER_B64 as a Staging secret and Q_ADAPTER_SHA256 as its digest
-variable. The main deploy installs the adapter before capture. The installer
-prints only the producer public key and its fingerprint on success. The main deploy
-uses the verified SSH host key in Q_KNOWN_HOSTS and calls the installed
-application backup adapter synchronously before replacing containers. Its
-failure stops deployment. The existing system backup stays separate.
+variable. The main deployment skips both Q database dumps. After successful
+deployment and smoke tests the Staging clone job verifies the package and
+SSH host, installs the adapter and requests a fresh P snapshot for this
+attempt. Export or acceptance failure blocks promotion and leaves Q deployed.
+P and D deployment backup rules remain unchanged.
 
-After smoke, ReleaseAcceptance waits up to 35 minutes for the signed
-anonymized PROD export for this exact push run and attempt. The pre-deployment Q backup stays separate for recovery. Configure Q_HOST,
+ReleaseAcceptance waits up to 35 minutes for the signed pseudonymized
+export for this exact push run and attempt. Configure Q_HOST,
 Q_KNOWN_HOSTS and Q_ATTEST_PUBLIC independently of the payload, and the
 restricted RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER SSH credential and RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY age
 identity as protected secrets. These keys cannot read or decrypt the source
 backup. For main, pin PROD_EXPORT_PUBLIC and PROD_EXPORT_POLICY_SHA independently
-in Ops and here, including the tag verification job. The protected P service
+in Ops and here, including the tag verification job. The shared-host adapter
 checks the reviewed schema and masking policy, verifies the restored copy
 and signs the encrypted package. Ops adds a second signature. The application
 verifies both signatures before decrypting, then restores a synthetic login
@@ -51,7 +51,7 @@ before waiting for the snapshot. A missing credential blocks acceptance.
 Use a protected ReleaseAcceptance environment limited to main and reviewed
 hotfix branches. Keep live credentials and unmasked data outside Actions.
 The automatic producer in solyton-ops (tools/release_contract/production)
-requires one-time installation and approval on P. The result is pseudonymized
+requires a reviewed host policy and updated adapter package. The result is pseudonymized
 and remains sensitive. Use ACCEPTANCE_TEST_USER and ACCEPTANCE_TEST_PASSWORD
 for the clone only. The selected owner needs a completed profile.
 
