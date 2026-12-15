@@ -13,11 +13,24 @@
         group: root
         mode: '0755'
 
-    - name: Pre-deployment backup of solawi-bid database only
+    - name: Fix one application filename for all retries
+      ansible.builtin.set_fact:
+        app_file: "solawi-bid-{{ lookup('pipe', 'date -u +%Y%m%d%H%M%S') }}.sql"
+
+    - name: Publish the application dump only after mysqldump succeeds
       community.docker.docker_container_exec:
         container: "solawi-bid_database_{{ environment_letter }}"
-        command: >
-          sh -c 'mysqldump -u root solawi-bid > /backups/solawi-bid-{{ lookup("pipe", "date +%Y%m%d%H%M%S") }}.sql'
+        argv:
+          - sh
+          - -ec
+          - |
+            umask 077
+            file="/backups/{{ app_file }}"
+            tmp=$(mktemp /backups/.application-XXXXXX)
+            trap 'rm -f "$tmp"' EXIT
+            mysqldump -u root --single-transaction --quick --no-tablespaces --set-gtid-purged=OFF solawi-bid > "$tmp"
+            test -s "$tmp"
+            mv "$tmp" "$file"
       register: app_backup
       until: app_backup.rc == 0
       retries: 5
@@ -33,3 +46,29 @@
       retries: 5
       delay: 10
       when: backup_system_db | default(false)
+
+    - name: Record the completed P application backup outside the container mount
+      when: environment_letter == 'P' and lookup('env', 'GITHUB_REF') == 'refs/heads/main'
+      block:
+        - name: Hash the application dump on the host
+          ansible.builtin.stat:
+            path: "/var/solawi-bid/P/database/backups/{{ app_file }}"
+            checksum_algorithm: sha256
+            follow: false
+          register: completed
+          failed_when: not (completed.stat.isreg | default(false)) or (completed.stat.size | default(0)) == 0
+        - name: Atomically publish the current backup receipt
+          ansible.builtin.copy:
+            dest: /var/solawi-bid/P/database/acceptance-backup.json
+            owner: root
+            group: root
+            mode: '0600'
+            content: "{{ receipt | to_json }}"
+          vars:
+            receipt:
+              backupId: "{{ lookup('env', 'GITHUB_RUN_ID') }}-{{ lookup('env', 'GITHUB_RUN_ATTEMPT') }}"
+              environment: P
+              database: solawi-bid
+              file: "{{ app_file }}"
+              sha256: "{{ completed.stat.checksum }}"
+              completed: "{{ completed.stat.mtime | int }}"

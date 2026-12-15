@@ -30,13 +30,13 @@ class SelectionTest(unittest.TestCase):
 
     def test_release_proof(self):
         from verify_report import validate
-        proof = dict(run=1,sha='a',branch='main')
+        proof = dict(run=1,attempt=3,sha='a',branch='main')
         images = dict(sha='a',frontend='a',backend='b')
-        data = dict(self.past,run='1',sha='a',line='refs/heads/main',
+        data = dict(self.past,run='1',attempt='3',sha='a',suite='a',line='refs/heads/main',
                     frontend='reg/frontend@a',backend='reg/backend@b',
-                    cases={key:dict(actual='PASSED') for key in inventory()})
+                    cases={key:dict(id=key,miss=False,actual='PASSED') for key in inventory()})
         validate(data,proof,images,'reg')
-        for change in [dict(run='2'),dict(line='main'),dict(status='BLOCKED'),dict(cases={}),
+        for change in [dict(attempt='2'),dict(suite='wrong'),dict(status='FAILED'),dict(run='2'),dict(line='main'),dict(status='BLOCKED'),dict(cases={}),
                        dict(source='integration'),dict(frontend='other')]:
             with self.assertRaises(SystemExit):
                 validate(dict(data,**change),proof,images,'reg')

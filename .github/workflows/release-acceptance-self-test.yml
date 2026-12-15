@@ -5,9 +5,10 @@ on:
     paths:
       - '.github/workflows/CI.yml'
       - '.github/actions/acceptance-clone/**'
-      - 'script/release/test_acceptance_handoff.py'
-      - 'script/release/int_*.py'
-      - 'script/release/test_int_snapshot.py'
+      - 'script/release/*.py'
+      - 'infrastructure/ansible/*-database.yml'
+      - 'infrastructure/ansible/deploy-application.yml'
+      - '.github/workflows/backup-database.yml'
       - '.github/actions/release-acceptance/**'
       - '.github/workflows/release-acceptance*.yml'
 
@@ -21,8 +22,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: /usr/bin/python3 -m unittest discover -s script/release -p 'test_acceptance_handoff.py'
-      - run: python3 -m unittest discover -s script/release -p 'test_int_snapshot.py'
+      - run: /usr/bin/python3 -B -m unittest discover -s script/release
 
   config:
     runs-on: ubuntu-latest

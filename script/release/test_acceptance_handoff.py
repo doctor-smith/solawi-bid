@@ -109,3 +109,24 @@ class DeploymentOrder(unittest.TestCase):
         self.assertEqual({t["when"] for t in dumps}, {
             "environment_letter != 'Q'",
             "environment_letter != 'Q' and (backup_system_db | default(false) | bool)"})
+
+    def test_tag_verification_precedes_both_publication_and_deployment(self):
+        jobs = load("workflows/CI.yml")["jobs"]
+        for name in ("publish-images", "deploy"):
+            steps = jobs[name]["steps"]
+            checks = [i for i, step in enumerate(steps) if 'check_acceptance.py' in step.get('run', '')]
+            self.assertEqual(len(checks), 1)
+            step = steps[checks[0]]
+            self.assertEqual(step['if'], "github.ref_type == 'tag'")
+            if name == 'deploy':
+                self.assertIn('gate.py', step['run'])
+                self.assertIn('REVIEWED_EVIDENCE', step['env'])
+                self.assertEqual(steps[checks[0]+1]['uses'], './.github/actions/deploy-application')
+            else:
+                self.assertLess(checks[0], next(i for i, x in enumerate(steps) if x.get('id') == 'publish'))
+
+    def test_p_backup_receipt_is_published_last(self):
+        play = load('../infrastructure/ansible/backup-database.yml')[0]
+        self.assertIn("environment_letter == 'P'", play['tasks'][-1]['when'])
+        self.assertIn('acceptance-backup.json', str(play['tasks'][-1]))
+        self.assertIn('RELEASE_BACKUP_ID', str(load('../infrastructure/ansible/deploy-application.yml')[0]['tasks'][0]))

@@ -651,6 +651,7 @@ jobs:
 
     outputs:
       proof: ${{ steps.verify.outputs.proof }}
+      evidence: ${{ steps.acceptance.outputs.binding }}
       frontend: ${{ steps.publish.outputs.frontend }}
       backend: ${{ steps.publish.outputs.backend }}
 
@@ -668,15 +669,8 @@ jobs:
           HOTFIX_CANDIDATE: ${{ vars.HOTFIX_CANDIDATE }}
         run: python3 script/release/gate.py
 
-      - uses: actions/download-artifact@v4
-        if: github.ref_type == 'tag'
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.verify.outputs.run }}
-          name: candidate-${{ github.sha }}
-          path: ${{ runner.temp }}/candidate
-
       - name: Require acceptance for the exact candidate
+        id: acceptance
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -684,14 +678,7 @@ jobs:
           PROD_EXPORT_PUBLIC: ${{ vars.PROD_EXPORT_PUBLIC }}
           PROD_EXPORT_POLICY_SHA: ${{ vars.PROD_EXPORT_POLICY_SHA }}
           Q_ATTEST_PUBLIC: ${{ vars.Q_ATTEST_PUBLIC }}
-        run: |
-          set -euo pipefail
-          source=production-clone
-          gh run download "$(jq -r .run <<< "$PROOF")" -n "acceptance-$source" -D "$RUNNER_TEMP/evidence"
-          python3 script/release/verify_report.py
-          if [[ "$(jq -r .branch <<< "$PROOF")" == main ]]; then
-            python3 script/release/verify_int.py
-          fi
+        run: python3 script/release/check_acceptance.py
 
       - name: Download newly built frontend
         if: needs.build-Frontend.result == 'success'
@@ -895,15 +882,6 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: Revalidate reviewed release immediately before deployment
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOTFIX_CANDIDATE: ${{ vars.HOTFIX_CANDIDATE }}
-          REVIEWED: ${{ needs.publish-images.outputs.proof }}
-        run: |
-          test -n "$REVIEWED"
-          python3 script/release/gate.py
       - name: collect environment config
         id: collect-env-config
         run: |
@@ -924,6 +902,24 @@ jobs:
         run: |
           echo "Backend: ${{ needs.publish-images.outputs.backend }}"
           echo "Frontend: ${{ needs.publish-images.outputs.frontend }}"
+      - name: Revalidate acceptance after Production approval
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOTFIX_CANDIDATE: ${{ vars.HOTFIX_CANDIDATE }}
+          REVIEWED: ${{ needs.publish-images.outputs.proof }}
+          PROOF: ${{ needs.publish-images.outputs.proof }}
+          REVIEWED_EVIDENCE: ${{ needs.publish-images.outputs.evidence }}
+          FRONTEND_IMAGE: ${{ needs.publish-images.outputs.frontend }}
+          BACKEND_IMAGE: ${{ needs.publish-images.outputs.backend }}
+          PROD_EXPORT_PUBLIC: ${{ vars.PROD_EXPORT_PUBLIC }}
+          PROD_EXPORT_POLICY_SHA: ${{ vars.PROD_EXPORT_POLICY_SHA }}
+          Q_ATTEST_PUBLIC: ${{ vars.Q_ATTEST_PUBLIC }}
+        run: |
+          set -euo pipefail
+          test -n "$REVIEWED" && test -n "$REVIEWED_EVIDENCE" || exit 1
+          python3 script/release/check_acceptance.py
+          python3 script/release/gate.py
       - name: Deploy Application
         uses: ./.github/actions/deploy-application
         env:

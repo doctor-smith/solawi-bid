@@ -152,6 +152,8 @@ def fetch():
             for file in ("snapshot.json", "snapshot.sig"):
                 os.link(folder/file, Path(env["RUNNER_TEMP"])/file)
             with open(env["GITHUB_ENV"], "a") as out:
+                require(re.fullmatch(r"absent|[1-9][0-9]*-[1-9][0-9]*", data["backupId"]))
+                print("ACCEPTED_BACKUP_ID=" + data["backupId"], file=out)
                 print("SNAPSHOT_SHA=" + data["snapshot"], file=out)
                 print("CONFIG_ID=" + data["config"], file=out)
                 print("Q_RECEIPT=" + data["receipt"], file=out)

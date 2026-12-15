@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 from int_snapshot import require, validate, verify_producer
 
@@ -19,8 +20,9 @@ def verify(root, proof, public):
     report = json.loads((root/"report.json").read_bytes())
     validate(data, proof["sha"], int(proof["run"]), int(proof["attempt"]))
     verify_producer(data, os.environ["PROD_EXPORT_PUBLIC"], os.environ["PROD_EXPORT_POLICY_SHA"])
+    require(time.time() < data["until"])
     require(report["attempt"] == str(proof["attempt"]))
-    for field in ("snapshot", "config", "receipt"):
+    for field in ("snapshot", "config", "receipt", "backupId"):
         require(report[field] == data[field])
 
 

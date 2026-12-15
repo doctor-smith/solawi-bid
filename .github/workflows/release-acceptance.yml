@@ -1,4 +1,5 @@
 name: Release Acceptance
+run-name: ${{ inputs.config_only && 'Acceptance configuration only' || 'Release Acceptance' }}
 on:
   workflow_call:
     inputs:
@@ -53,6 +54,7 @@ jobs:
       DATA_SOURCE: ${{ inputs.source }}
       FORCE_FULL: ${{ inputs.forceFullRun }}
       CONFIG_ID: ${{ vars.ACCEPTANCE_CONFIG_ID }}
+      ACCEPTED_BACKUP_ID: ${{ vars.ANON_PROD_BACKUP_ID }}
       SNAPSHOT_SHA: ${{ vars.ANON_PROD_SNAPSHOT_SHA }}
     steps:
       - name: Require main or hotfix branch
