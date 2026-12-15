@@ -681,14 +681,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PROOF: ${{ steps.verify.outputs.proof }}
-          INT_HANDOFF_ENABLED: ${{ vars.INT_HANDOFF_ENABLED }}
           Q_ATTEST_PUBLIC: ${{ vars.Q_ATTEST_PUBLIC }}
         run: |
           set -euo pipefail
-          source=$(jq -r 'if .branch=="main" then "integration" else "production-clone" end' <<< "$PROOF")
+          source=production-clone
           gh run download "$(jq -r .run <<< "$PROOF")" -n "acceptance-$source" -D "$RUNNER_TEMP/evidence"
           python3 script/release/verify_report.py
-          if [[ "$source" == integration && "$INT_HANDOFF_ENABLED" == true ]]; then
+          if [[ "$(jq -r .branch <<< "$PROOF")" == main ]]; then
             python3 script/release/verify_int.py
           fi
 
@@ -1006,12 +1005,10 @@ jobs:
       || startsWith(github.ref, 'refs/heads/hotfix/')) }}
     uses: ./.github/workflows/release-acceptance.yml
     with:
-      source: ${{ github.ref == 'refs/heads/main' && 'integration' || 'production-clone' }}
+      source: production-clone
       candidate_run: ${{ format('{0}', github.run_id) }}
     secrets:
-      SMOKE_TEST_USER_PASSWORD_Q: ${{ github.ref == 'refs/heads/main' && secrets.SMOKE_TEST_USER_PASSWORD_Q || '' }}
       RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER: ${{ github.ref == 'refs/heads/main' && vars.INT_HANDOFF_ENABLED == 'true' && secrets.RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER || '' }}
       RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY: ${{ github.ref == 'refs/heads/main' && vars.INT_HANDOFF_ENABLED == 'true' && secrets.RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY || '' }}
-      INT_SNAPSHOT_URL: ${{ github.ref == 'refs/heads/main' && vars.INT_HANDOFF_ENABLED != 'true' && secrets.INT_SNAPSHOT_URL || '' }}
       ANON_PROD_SNAPSHOT_URL: ${{ startsWith(github.ref, 'refs/heads/hotfix/') && secrets.ANON_PROD_SNAPSHOT_URL || '' }}
-      ACCEPTANCE_TEST_PASSWORD: ${{ startsWith(github.ref, 'refs/heads/hotfix/') && secrets.ACCEPTANCE_TEST_PASSWORD || '' }}
+      ACCEPTANCE_TEST_PASSWORD: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/hotfix/')) && secrets.ACCEPTANCE_TEST_PASSWORD || '' }}

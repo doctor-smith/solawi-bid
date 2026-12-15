@@ -14,7 +14,7 @@ def validate(data, proof, images, registry):
         and data.get('sha') == proof['sha'] == images['sha']
         and data.get('run') == str(proof['run'])
         and data.get('line') == 'refs/heads/' + branch
-        and data.get('source') == ('integration' if branch=='main' else 'production-clone')
+        and data.get('source') == 'production-clone'
         and data.get('snapshot') and data.get('config')
         and all(data.get(c) == f'{registry}/{c}@{images[c]}' for c in ('frontend','backend'))
         and set(cases) == set(expected)

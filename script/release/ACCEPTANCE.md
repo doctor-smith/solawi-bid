@@ -2,7 +2,7 @@
 
 Stack after SMA-646. Provision the environment first. Merging this enables a required check. Without the configuration below, new main and hotfix CI runs cannot qualify for release.
 
-## Signed integration snapshot
+## Signed production clone after INT smoke
 
 Enable the repository variable INT_HANDOFF_ENABLED=true only after the
 protected snapshot provider and pinned installation package are provisioned.
@@ -15,12 +15,12 @@ application backup adapter synchronously before replacing containers. Its
 failure stops deployment. The existing system backup stays separate.
 
 After smoke, ReleaseAcceptance waits up to 35 minutes for the signed
-pseudonymized snapshot for this exact push run and attempt. Configure Q_HOST,
+anonymized PROD export for this exact push run and attempt. The pre-deployment Q backup stays separate for recovery. Configure Q_HOST,
 Q_KNOWN_HOSTS and Q_ATTEST_PUBLIC independently of the payload, and the
 restricted RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER SSH credential and RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY age
 identity as protected secrets. These keys cannot read or decrypt the source
-backup. The isolated copy reuses TEST_USER and SMOKE_TEST_USER_PASSWORD_Q.
-Only a hash is written into the clone, after validation of the test identity.
+backup. Pin the approved SQL independently with ANON_PROD_SNAPSHOT_SHA in both repositories.
+Ops checks the approval window before signing. Use the preconfigured clone owner.
 The signed binding and report are public, so keep secrets out of metadata.
 No snapshots are uploaded. A signed handoff failure cannot trigger fallback.
 
@@ -33,21 +33,20 @@ precedence over the repository value, so avoid stale duplicates.
 
 | CI source | Snapshot secrets | Test password |
 | --- | --- | --- |
-| main, signed INT | RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER, RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY | SMOKE_TEST_USER_PASSWORD_Q |
-| main, legacy HTTPS | INT_SNAPSHOT_URL | SMOKE_TEST_USER_PASSWORD_Q |
+| main, signed production clone | RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER, RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY | ACCEPTANCE_TEST_PASSWORD |
 | hotfix, approved clone | ANON_PROD_SNAPSHOT_URL | ACCEPTANCE_TEST_PASSWORD |
 
 Candidate download and GHCR login use the automatic GitHub token with
 Actions and Packages read permissions. Manual dispatch selects credentials
-by source. For signed INT the job checks for TEST_USER and the Q password
+by source. For main the job checks for ACCEPTANCE_TEST_USER and ACCEPTANCE_TEST_PASSWORD
 before waiting for the snapshot. A missing credential blocks acceptance.
 
-## Legacy snapshot provisioning and hotfixes
+## Production clone provisioning
 
 Use a protected ReleaseAcceptance environment limited to main and reviewed hotfix branches. Use fresh hosted Linux runners. Never expose a live DB, real credentials or raw dumps to Actions. A trusted upstream process must create anonymized, credential-rotated single-schema MySQL dumps, remove external jobs, replace access tokens, and provide a non-production owner account with a completed profile. Confirm the snapshot is current before testing and rotate URL and digest together. Do not use the test pipeline to anonymize production. Snapshot generation and verification of anonymization are external prerequisites.
 
-- Environment secrets INT_SNAPSHOT_URL and ANON_PROD_SNAPSHOT_URL supply short-lived HTTPS links to approved SQL exports. No redirects.
-- Environment variables INT_SNAPSHOT_SHA and ANON_PROD_SNAPSHOT_SHA contain trusted lowercase SHA-256 values for the exact uncompressed SQL. Use ACCEPTANCE_TEST_USER and ACCEPTANCE_TEST_PASSWORD for hotfixes, TEST_USER and SMOKE_TEST_USER_PASSWORD_Q for integration. Set ACCEPTANCE_CONFIG_ID. Change the latter whenever configuration, fixtures or feature flags change.
+- The Ops environment secret ANON_PROD_SNAPSHOT_URL (application environment for hotfixes) supplies a short-lived HTTPS link to approved SQL exports. No redirects.
+- Environment variable ANON_PROD_SNAPSHOT_SHA contains the trusted lowercase SHA-256 value for the exact uncompressed SQL. Use ACCEPTANCE_TEST_USER and ACCEPTANCE_TEST_PASSWORD for both paths. Set ACCEPTANCE_CONFIG_ID in Ops for main and here for hotfixes. Change the latter whenever configuration, fixtures or feature flags change.
 - Compose uses the existing E2E service names, isolated network and loopback ports. No persistent runner. Setup through Kotlin workflows occurs after startup migrations. Every pre-existing table must retain its row count. This deliberately blocks legitimate count changes for review and cannot detect all content changes.
 - On main the automatic job follows successful Staging smoke tests. On hotfix branches it follows successful image publication without updating Develop. Manual dispatch selects the same branch and a push run ID with its candidate artifact. A standalone run never grants production approval.
 - The full tagged suite always runs. RA-001 compares the visible member lists of two separately created organizations using different providers. RA-002 checks persistence after a fresh login. This is initial coverage only. No claim of complete authorization or migration coverage.

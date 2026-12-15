@@ -16,10 +16,6 @@ on:
         required: false
       RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY:
         required: false
-      SMOKE_TEST_USER_PASSWORD_Q:
-        required: false
-      INT_SNAPSHOT_URL:
-        required: false
       ANON_PROD_SNAPSHOT_URL:
         required: false
       ACCEPTANCE_TEST_PASSWORD:
@@ -28,7 +24,7 @@ on:
     inputs:
       source:
         type: choice
-        options: [integration, production-clone]
+        options: [production-clone]
         required: true
       candidate_run:
         description: Optional push run ID (defaults to latest CI push for this branch and SHA)
@@ -53,14 +49,15 @@ jobs:
     environment: ReleaseAcceptance
     timeout-minutes: 95
     env:
-      INT_HANDOFF: ${{ github.ref == 'refs/heads/main' && inputs.source == 'integration' && vars.INT_HANDOFF_ENABLED == 'true' }}
+      INT_HANDOFF: ${{ github.ref == 'refs/heads/main' && inputs.source == 'production-clone' }}
       DATA_SOURCE: ${{ inputs.source }}
       FORCE_FULL: ${{ inputs.forceFullRun }}
       CONFIG_ID: ${{ vars.ACCEPTANCE_CONFIG_ID }}
-      SNAPSHOT_SHA: ${{ vars[inputs.source == 'integration' && 'INT_SNAPSHOT_SHA' || 'ANON_PROD_SNAPSHOT_SHA'] }}
+      SNAPSHOT_SHA: ${{ vars.ANON_PROD_SNAPSHOT_SHA }}
     steps:
       - name: Require main or hotfix branch
         run: |
+          [[ "$DATA_SOURCE" == production-clone ]] || exit 1
           [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/hotfix/* ]] || {
             echo "::error::Select main or a hotfix branch"
             exit 1
@@ -69,17 +66,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check INT credentials before waiting for a snapshot
+      - name: Require signed handoff for main acceptance
+        if: github.ref == 'refs/heads/main' && (env.INT_HANDOFF != 'true' || vars.INT_HANDOFF_ENABLED != 'true')
+        run: |
+          echo "::error::Main requires signed production-clone and INT_HANDOFF_ENABLED=true"
+          exit 1
+
+      - name: Check clone credentials before waiting for a snapshot
         if: env.INT_HANDOFF == 'true'
         env:
-          HAS_USER: ${{ vars.TEST_USER != '' }}
-          HAS_PASSWORD: ${{ secrets.SMOKE_TEST_USER_PASSWORD_Q != '' }}
+          HAS_USER: ${{ vars.ACCEPTANCE_TEST_USER != '' }}
+          HAS_PASSWORD: ${{ secrets.ACCEPTANCE_TEST_PASSWORD != '' }}
         run: |
           missing=()
-          [[ "$HAS_USER" == true ]] || missing+=(TEST_USER)
-          [[ "$HAS_PASSWORD" == true ]] || missing+=(SMOKE_TEST_USER_PASSWORD_Q)
+          [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]] || missing+=(ANON_PROD_SNAPSHOT_SHA)
+          [[ "$HAS_USER" == true ]] || missing+=(ACCEPTANCE_TEST_USER)
+          [[ "$HAS_PASSWORD" == true ]] || missing+=(ACCEPTANCE_TEST_PASSWORD)
           if (( ${#missing[@]} )); then
-            echo "::error::ReleaseAcceptance (integration) BLOCKED - missing: ${missing[*]}"
+            echo "::error::ReleaseAcceptance (production-clone) BLOCKED - missing: ${missing[*]}"
             exit 1
           fi
 
@@ -103,8 +107,8 @@ jobs:
           echo "CANDIDATE_RUN=$RUN" >> "$GITHUB_ENV"
           echo "CANDIDATE_ATTEMPT=$attempt" >> "$GITHUB_ENV"
           sudo apt-get update -qq
-          sudo apt-get install -y -qq age apache2-utils >/dev/null
-      - name: Receive signed INT snapshot after smoke success
+          sudo apt-get install -y -qq age >/dev/null
+      - name: Receive signed production clone after smoke success
         if: env.INT_HANDOFF == 'true'
         env:
           Q_HOST: ${{ vars.Q_HOST || vars.SERVER_ADDRESS }}
@@ -120,10 +124,10 @@ jobs:
           source: ${{ inputs.source }}
           candidate_run: ${{ env.CANDIDATE_RUN || inputs.candidate_run }}
           config_only: ${{ inputs.config_only || false }}
-          snapshot_url: ${{ env.INT_HANDOFF != 'true' && secrets[inputs.source == 'integration' && 'INT_SNAPSHOT_URL' || 'ANON_PROD_SNAPSHOT_URL'] || '' }}
-          test_user: ${{ vars[inputs.source == 'integration' && 'TEST_USER' || 'ACCEPTANCE_TEST_USER'] }}
-          test_password: ${{ secrets[inputs.source == 'integration' && 'SMOKE_TEST_USER_PASSWORD_Q' || 'ACCEPTANCE_TEST_PASSWORD'] }}
+          snapshot_url: ${{ env.INT_HANDOFF != 'true' && secrets.ANON_PROD_SNAPSHOT_URL || '' }}
+          test_user: ${{ vars.ACCEPTANCE_TEST_USER }}
+          test_password: ${{ secrets.ACCEPTANCE_TEST_PASSWORD }}
 
       - name: Remove pending private snapshot
         if: always()
-        run: rm -f "$RUNNER_TEMP/verified-int.sql"
+        run: rm -f "$RUNNER_TEMP/verified-production.sql"

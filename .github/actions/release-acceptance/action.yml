@@ -31,31 +31,14 @@ runs:
         run: |
           set -euo pipefail
           [[ "${{ inputs.config_only == 'true' }}" == true || "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/hotfix/* ]]
-          [[ "$DATA_SOURCE" == integration || "$DATA_SOURCE" == production-clone ]]
+          [[ "$DATA_SOURCE" == production-clone ]]
           missing=()
-          if [[ "${INT_HANDOFF:-false}" != true || "${{ inputs.config_only }}" != true ]]; then
-          [[ "$CONFIG_ID" =~ [^[:space:]] ]] || missing+=(ACCEPTANCE_CONFIG_ID)
-          if [[ ! "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]]; then
-            if [[ "$DATA_SOURCE" == integration ]]; then
-              missing+=(INT_SNAPSHOT_SHA)
-            else
-              missing+=(ANON_PROD_SNAPSHOT_SHA)
-            fi
-          fi
-          fi
-          if [[ "$DATA_SOURCE" == integration ]]; then
-            [[ -n "$USERNAME" ]] || missing+=(TEST_USER)
-            [[ -n "$PASSWORD" ]] || missing+=(SMOKE_TEST_USER_PASSWORD_Q)
-          else
-            [[ -n "$USERNAME" ]] || missing+=(ACCEPTANCE_TEST_USER)
-            [[ -n "$PASSWORD" ]] || missing+=(ACCEPTANCE_TEST_PASSWORD)
-          fi
-          if [[ "${INT_HANDOFF:-false}" != true && "$URL" != https://?* ]]; then
-            if [[ "$DATA_SOURCE" == integration ]]; then
-              missing+=(INT_SNAPSHOT_URL)
-            else
-              missing+=(ANON_PROD_SNAPSHOT_URL)
-            fi
+          [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]] || missing+=(ANON_PROD_SNAPSHOT_SHA)
+          [[ -n "$USERNAME" ]] || missing+=(ACCEPTANCE_TEST_USER)
+          [[ -n "$PASSWORD" ]] || missing+=(ACCEPTANCE_TEST_PASSWORD)
+          if [[ "${INT_HANDOFF:-false}" != true ]]; then
+            [[ "$CONFIG_ID" =~ [^[:space:]] ]] || missing+=(ACCEPTANCE_CONFIG_ID)
+            [[ "$URL" == https://?* ]] || missing+=(ANON_PROD_SNAPSHOT_URL)
           fi
           if (( ${#missing[@]} )); then
             msg="ReleaseAcceptance ($DATA_SOURCE) BLOCKED - missing or invalid settings: ${missing[*]}"
