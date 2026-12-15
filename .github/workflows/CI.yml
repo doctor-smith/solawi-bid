@@ -987,7 +987,8 @@ jobs:
   production-clone:
     name: Prepare production clone
     needs: [deploy, smoke-tests]
-    if: github.ref == 'refs/heads/main' && needs.deploy.result == 'success' && needs.smoke-tests.result == 'success'
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.deploy.result == 'success' && needs.smoke-tests.result == 'success' }}
     environment: Staging
     runs-on: ubuntu-latest
     timeout-minutes: 22
