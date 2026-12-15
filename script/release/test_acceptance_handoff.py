@@ -60,7 +60,7 @@ class AcceptanceHandoff(unittest.TestCase):
         self.assertEqual(check["env"]["HAS_PASSWORD"], "${{ secrets.ACCEPTANCE_TEST_PASSWORD != '' }}")
         for user, password, missing in (("true", "true", None), ("true", "false", "ACCEPTANCE_TEST_PASSWORD"),
                                         ("false", "true", "ACCEPTANCE_TEST_USER")):
-            result = run_step(check["run"], HAS_USER=user, HAS_PASSWORD=password, SNAPSHOT_SHA="a"*64)
+            result = run_step(check["run"], HAS_USER=user, HAS_PASSWORD=password, PROD_EXPORT_POLICY_SHA="a"*64)
             self.assertEqual(result.returncode, int(bool(missing)), result.stderr)
             if missing:
                 self.assertIn(missing, result.stdout)
@@ -78,7 +78,7 @@ class AcceptanceHandoff(unittest.TestCase):
                 self.assertIn("ACCEPTANCE_TEST_PASSWORD", result.stdout)
 
     def test_signed_rejects_integration_and_missing_pin(self):
-        script = re.sub(r"\$\{\{ inputs.config_only.*?\}\}", "true", action[0]["run"])
+        script = re.sub(r"\$\{\{ inputs.config_only.*?\}\}", "false", action[0]["run"])
         for source, pin in (("integration", "a"*64), ("production-clone", "")):
             result = run_step(script, INT_HANDOFF="true", DATA_SOURCE=source,
                               GITHUB_REF="refs/heads/main", SNAPSHOT_SHA=pin,

@@ -33,7 +33,9 @@ runs:
           [[ "${{ inputs.config_only == 'true' }}" == true || "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/hotfix/* ]]
           [[ "$DATA_SOURCE" == production-clone ]]
           missing=()
-          [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]] || missing+=(ANON_PROD_SNAPSHOT_SHA)
+          if [[ "${INT_HANDOFF:-false}" != true || "${{ inputs.config_only }}" != true ]]; then
+            [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]] || missing+=(ANON_PROD_SNAPSHOT_SHA)
+          fi
           [[ -n "$USERNAME" ]] || missing+=(ACCEPTANCE_TEST_USER)
           [[ -n "$PASSWORD" ]] || missing+=(ACCEPTANCE_TEST_PASSWORD)
           if [[ "${INT_HANDOFF:-false}" != true ]]; then

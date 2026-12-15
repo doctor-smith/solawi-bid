@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch, Mock
 
-from int_snapshot import validate, receive
+from int_snapshot import validate, receive, login_sql
 
 
 class HandoffTest(unittest.TestCase):
@@ -22,6 +22,20 @@ class HandoffTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
                 receive(io.BytesIO((5).to_bytes(8, "big")+b"bad"), Path(tmp))
+
+    def test_clone_login(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, TEST_USER="test",
+                TEST_USER_PASSWORD="synthetic-test"), patch("int_snapshot.subprocess.run",
+                return_value=Mock(stdout="clone:$2y$10$"+"a"*53)) as bcrypt, patch("builtins.print") as out:
+            path = Path(tmp)/"dump"
+            path.write_text("-- smoke-id "+"AB"*16+"\n")
+            login_sql(path)
+            sql = out.call_args.args[0]
+            self.assertIn("HEX(id)='"+"AB"*16+"'", sql)
+            self.assertIn("$2a$10$", sql)
+            self.assertNotIn("synthetic-test", sql)
+            self.assertNotIn("synthetic-test", str(bcrypt.call_args.args))
+
 
 class AttemptTest(unittest.TestCase):
     deploy = ("Deploy Application", "success")
@@ -77,3 +91,24 @@ class DiagnosticTest(unittest.TestCase):
             process.wait.return_value = 255
             with self.assertRaisesRegex(SnapshotError, "SSH.*255"):
                 download(Path("."), "example.invalid", 12, 3)
+
+
+class ProducerSignatureTest(unittest.TestCase):
+    def test_pinned_producer_and_policy(self):
+        import json
+        import subprocess
+        from int_snapshot import verify_producer
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            key, msg = root/"key", root/"payload"
+            subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", key], check=True)
+            public = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout"], text=True)
+            data = dict(snapshot="c"*64, config="a"*64, until=200, run=12, attempt=3)
+            msg.write_text(json.dumps(data, sort_keys=True))
+            data["producer_sig"] = subprocess.check_output(
+                ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", msg]).hex()
+            verify_producer(data, public, "a"*64)
+            with self.assertRaises(ValueError):
+                verify_producer(data, public, "b"*64)
+            with self.assertRaises(subprocess.CalledProcessError):
+                verify_producer(dict(data, attempt=4), public, "a"*64)

@@ -681,6 +681,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PROOF: ${{ steps.verify.outputs.proof }}
+          PROD_EXPORT_PUBLIC: ${{ vars.PROD_EXPORT_PUBLIC }}
+          PROD_EXPORT_POLICY_SHA: ${{ vars.PROD_EXPORT_POLICY_SHA }}
           Q_ATTEST_PUBLIC: ${{ vars.Q_ATTEST_PUBLIC }}
         run: |
           set -euo pipefail
