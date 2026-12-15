@@ -2,6 +2,31 @@
 
 Stack after SMA-646. Provision the environment first. Merging this enables a required check. Without the configuration below, new main and hotfix CI runs cannot qualify for release.
 
+## Production release gate
+
+The tag workflow checks the latest successful acceptance job for the exact
+push, attempt, commit, test suite and both image digests before publishing
+release tags. After Production review it downloads the evidence again,
+compares it byte for byte and checks the images actually passed to deployment.
+Any missing, skipped, failed or blocked case stops release. A newer standalone
+acceptance attempt invalidates prior evidence even if it passed. A standalone
+run cannot grant release approval. Configuration checks are excluded.
+
+Acceptance expires 24 hours after the GitHub job completed, or sooner if
+the signed approval expires or another P backup completes. The scheduled
+and manual main P backup workflow records the run and attempt only after
+the application and system dumps succeed. The host checks that ID and
+expiry again before making changes. The deployment's emergency backup
+is separate. Recover stale evidence with a full push CI attempt, then
+restart the release checks. Keep workflow display names in sync with
+check_acceptance.py.
+
+The host uses only a verified application dump less than 24 hours old.
+When no receipt exists yet or the backup is overdue, it takes a fresh
+consistent application dump. A corrupt receipt or mismatched file blocks
+the export. Hotfix exports require ANON_PROD_BACKUP_ID in ReleaseAcceptance
+to identify the reviewed backup as RUN_ID-ATTEMPT.
+
 ## Signed production clone after INT smoke
 
 Enable the repository variable INT_HANDOFF_ENABLED=true only after the
@@ -10,7 +35,7 @@ Staging uses the existing SERVER_USER, SERVER_ADDRESS and SERVER_KEY.
 Set Q_ADAPTER_B64 as a Staging secret and Q_ADAPTER_SHA256 as its digest
 variable. The main deployment skips both Q database dumps. After successful
 deployment and smoke tests the Staging clone job verifies the package and
-SSH host, installs the adapter and requests a fresh P snapshot for this
+SSH host, installs the adapter and prepares a P clone for this
 attempt. Export or acceptance failure blocks promotion and leaves Q deployed.
 P and D deployment backup rules remain unchanged.
 

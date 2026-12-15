@@ -76,7 +76,8 @@ def run():
     runs = api('actions/workflows/CI.yml/runs?event=push&head_sha=' + sha + '&per_page=100')['workflow_runs']
     matching = [r for r in runs if r['head_branch'] == branch and r['head_sha'] == sha
                 and r['event'] == 'push' and r['head_repository']['full_name'] == env['GITHUB_REPOSITORY']]
-    require(matching and matching[0]['conclusion'] == 'success', 'Latest matching push CI must be green')
+    require(matching and matching[0]['status'] == 'completed' and matching[0]['conclusion'] == 'success',
+            'Latest matching push CI must be green')
     run_id = matching[0]['id']
     proof = dict(tag=tag, sha=sha, branch=branch, production=prod, run=run_id,
                  attempt=matching[0]['run_attempt'], manifest=manifest)

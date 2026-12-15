@@ -44,10 +44,10 @@ def inventory():
 def report():
     env = os.environ
     current = dict(schema=1, line=env['GITHUB_REF'], sha=env['GITHUB_SHA'],
-                   source=env['DATA_SOURCE'], snapshot=env.get('SNAPSHOT_SHA',''),
+                   source=env['DATA_SOURCE'], backupId=env.get('ACCEPTED_BACKUP_ID'), snapshot=env.get('SNAPSHOT_SHA',''),
                    frontend=env.get('FRONTEND_IMAGE',''), backend=env.get('BACKEND_IMAGE',''),
                    config=env.get('CONFIG_ID',''), suite=env['GITHUB_SHA'],
-                   run=env['GITHUB_RUN_ID'], status='BLOCKED', cases={})
+                   run=env['GITHUB_RUN_ID'], attempt=env['GITHUB_RUN_ATTEMPT'], status='BLOCKED', cases={})
     try:
         previous = json.loads(Path('prior/report.json').read_text())
     except (OSError, ValueError):

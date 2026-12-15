@@ -11,14 +11,16 @@ def validate(data, proof, images, registry):
     cases = data.get('cases',{})
     valid = (
         data.get('schema') == 1 and data.get('status') == 'PASSED'
-        and data.get('sha') == proof['sha'] == images['sha']
+        and data.get('sha') == data.get('suite') == proof['sha'] == images['sha']
+        and data.get('attempt') == str(proof['attempt'])
         and data.get('run') == str(proof['run'])
         and data.get('line') == 'refs/heads/' + branch
         and data.get('source') == 'production-clone'
         and data.get('snapshot') and data.get('config')
         and all(data.get(c) == f'{registry}/{c}@{images[c]}' for c in ('frontend','backend'))
         and set(cases) == set(expected)
-        and all(cases[k].get('actual')=='PASSED' for k in expected)
+        and all(cases[k].get('id') == k and cases[k].get('actual') == 'PASSED'
+                and cases[k].get('miss') is False for k in expected)
     )
     if not valid:
         raise SystemExit('Missing or inconsistent Release Acceptance proof')

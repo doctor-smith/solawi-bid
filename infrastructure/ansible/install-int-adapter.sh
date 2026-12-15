@@ -42,7 +42,7 @@ if [[ ${1:-} == export ]]; then
     "cd /opt/solyton-ops && sudo -n /usr/bin/python3 -EsB -m tools.release_contract.production_export export $GITHUB_SHA $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT" \
     </dev/null >"$work/stages" 2>"$work/diagnostics" || {
       echo "::error::Production clone preparation failed after INT smoke. Check host policy, adapter and restore."
-      grep -Ex 'P export: (consistent application dump|schema approval check|masking|isolated restore and table counts|encryption and signature)' "$work/stages" || true
+      grep -Ex 'P export: (consistent application dump|verified application backup|schema approval check|masking|isolated restore and table counts|encryption and signature)' "$work/stages" || true
       exit 1
     }
 fi
