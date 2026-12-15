@@ -6,7 +6,7 @@ class SelectionTest(unittest.TestCase):
     def setUp(self):
         self.cases = inventory()
         self.case = self.cases['RA-002']
-        self.now = dict(schema=1, line='main', source='integration', snapshot='123',
+        self.now = dict(schema=1, line='main', source='production-clone', snapshot='123',
                         frontend='fe', backend='be', config='a', suite='aa')
         self.past = dict(self.now, status='PASSED', cases={'RA-002':dict(actual='PASSED')})
 
@@ -37,6 +37,6 @@ class SelectionTest(unittest.TestCase):
                     cases={key:dict(actual='PASSED') for key in inventory()})
         validate(data,proof,images,'reg')
         for change in [dict(run='2'),dict(line='main'),dict(status='BLOCKED'),dict(cases={}),
-                       dict(source='production-clone'),dict(frontend='other')]:
+                       dict(source='integration'),dict(frontend='other')]:
             with self.assertRaises(SystemExit):
                 validate(dict(data,**change),proof,images,'reg')

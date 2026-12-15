@@ -59,7 +59,7 @@ case "$1" in
     rm -f "$tmp/mysql-error" "$tmp/compose.yml" "$tmp/clone.sql" "$tmp/before" "$tmp/after" "$tmp/check.sql"
     exit 0 ;;
   rehearse) [[ "$DATA_SOURCE" == synthetic ]] ;;
-  start) [[ "$DATA_SOURCE" == integration || "$DATA_SOURCE" == production-clone ]] ;;
+  start) [[ "$DATA_SOURCE" == production-clone ]] ;;
   *) exit 2 ;;
 esac
 mkdir -m 700 "$tmp"
@@ -71,8 +71,8 @@ for component in frontend backend; do
   [[ "${digest#"$prefix"}" =~ ^[a-f0-9]{64}$ ]]
 done
 if [[ "$1" == start && "${INT_HANDOFF:-false}" == true ]]; then
-  [[ "$DATA_SOURCE" == integration && "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]]
-  mv "$RUNNER_TEMP/verified-int.sql" "$tmp/clone.sql"
+  [[ "$DATA_SOURCE" == production-clone && "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]]
+  mv "$RUNNER_TEMP/verified-production.sql" "$tmp/clone.sql"
 elif [[ "$1" == start ]]; then
   [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ && "$SNAPSHOT_URL" == https://* ]]
   curl --fail --silent --proto '=https' --max-time 300 --output "$tmp/clone.sql" "$SNAPSHOT_URL"
@@ -113,11 +113,6 @@ fi
 echo "$SNAPSHOT_SHA  $tmp/clone.sql" | sha256sum --check --status
 compose up -d --wait --wait-timeout 180 solawi-bid_database
 mysql < "$tmp/clone.sql" 2>"$tmp/mysql-error" || { echo "Clone import failed"; exit 1; }
-if [[ "$1" == start && "${INT_HANDOFF:-false}" == true ]]; then
-  affected=$(python3 script/release/int_snapshot.py "$tmp/clone.sql" | mysql 2>"$tmp/mysql-error")
-  [[ "$affected" == 1 ]] || { echo "Smoke identity not uniquely restored"; exit 1; }
-  unset TEST_USER TEST_USER_PASSWORD
-fi
 rm "$tmp/clone.sql"
 # Check all existing tables conservatively. New tables are allowed. Review
 # legitimate count changes explicitly rather than silently accepting a loss.

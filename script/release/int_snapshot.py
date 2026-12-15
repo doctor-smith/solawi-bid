@@ -1,4 +1,4 @@
-"""Receive the signed integration snapshot for a single CI attempt."""
+"""Receive the signed anonymized production clone for a single CI attempt."""
 from contextlib import contextmanager
 import hashlib
 import json
@@ -41,7 +41,7 @@ def fingerprint(path):
 
 def validate(data, sha, run, attempt):
     require(type(data["schema"]) is int and data["schema"] == 1)
-    require(data["source"] == "integration" and data["sha"] == sha)
+    require(data["source"] == "production-clone" and data["sha"] == sha)
     require(type(data["run"]) is int and data["run"] == run)
     require(type(data["attempt"]) is int and data["attempt"] == attempt)
     require(type(data["tables"]) is int and data["tables"] > 0)
@@ -92,7 +92,7 @@ def download(folder, host, run, attempt):
 def fetch():
     os.umask(0o077)
     env = os.environ
-    require(env["GITHUB_REF"] == "refs/heads/main" and env["DATA_SOURCE"] == "integration")
+    require(env["GITHUB_REF"] == "refs/heads/main" and env["DATA_SOURCE"] == "production-clone")
     host = env["Q_HOST"]
     require(re.fullmatch("[A-Za-z0-9][A-Za-z0-9.-]*", host))
     with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as tmp:
@@ -117,6 +117,8 @@ def fetch():
         with stage("signed metadata and run binding"):
             data = json.loads(meta.read_bytes())
             validate(data, env["GITHUB_SHA"], run, attempt)
+        with stage("independent production export pin"):
+            require(data["snapshot"] == env["SNAPSHOT_SHA"])
         with stage("ciphertext checksum"):
             require(fingerprint(folder/"snapshot.age") == data["ciphertext"])
         sql = folder/"snapshot.sql"
@@ -126,7 +128,7 @@ def fetch():
         with stage("SQL checksum"):
             require(fingerprint(sql) == data["snapshot"])
         with stage("verified snapshot export"):
-            target = Path(env["RUNNER_TEMP"])/"verified-int.sql"
+            target = Path(env["RUNNER_TEMP"])/"verified-production.sql"
             os.link(sql, target)
             for file in ("snapshot.json", "snapshot.sig"):
                 os.link(folder/file, Path(env["RUNNER_TEMP"])/file)
@@ -137,32 +139,9 @@ def fetch():
                 print("Q_ATTEMPT=" + str(attempt), file=out)
 
 
-def login_sql(path):
-    # The login hash is generated for the isolated clone only.
-    with path.open("rb") as dump:
-        dump.seek(max(0, path.stat().st_size - 100))
-        line = dump.read().splitlines()[-1].decode("ascii")
-    match = re.fullmatch(r"-- smoke-id ([A-F0-9]{32}|[A-F0-9]{72})", line)
-    require(match)
-    user = os.environ.pop("TEST_USER")
-    password = os.environ.pop("TEST_USER_PASSWORD")
-    require(0 < len(user) <= 100 and 0 < len(password.encode()) <= 72)
-    require(not any(c in password for c in "\r\n\x00"))
-    encoded = subprocess.run(["htpasswd", "-niBC", "10", "clone"], input=password+"\n",
-                             text=True, capture_output=True, check=True).stdout.strip()
-    require(re.fullmatch(r"clone:\$2y\$10\$[./A-Za-z0-9]{53}", encoded))
-    hashed = encoded.split(":", 1)[1].replace("$2y$", "$2a$")
-    print(f"UPDATE users SET username=UNHEX('{user.encode().hex()}'), password='{hashed}' "
-          f"WHERE HEX(id)='{match[1]}' AND password='[REDACTED]'; SELECT ROW_COUNT();")
-
-
 if __name__ == "__main__":
     try:
-        if len(sys.argv) == 1:
-            with stage("INT configuration"):
-                fetch()
-        else:
-            with stage("clone identity"):
-                login_sql(Path(sys.argv[1]))
+        with stage("INT configuration"):
+            fetch()
     except SnapshotError as error:
         sys.exit(f"INT handoff rejected: {error}")

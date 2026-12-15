@@ -29,9 +29,10 @@ jobs:
     timeout-minutes: 5
     strategy:
       matrix:
-        source: [integration, production-clone]
+        signed: ['true', 'false']
     env:
-      DATA_SOURCE: ${{ matrix.source }}
+      INT_HANDOFF: ${{ matrix.signed }}
+      DATA_SOURCE: production-clone
       CONFIG_ID: synthetic
       SNAPSHOT_SHA: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     steps:
@@ -41,7 +42,7 @@ jobs:
       - name: Validate synthetic configuration
         uses: ./.github/actions/release-acceptance
         with:
-          source: ${{ matrix.source }}
+          source: production-clone
           config_only: 'true'
           snapshot_url: https://example.invalid/synthetic.sql
           test_user: synthetic
@@ -54,7 +55,7 @@ jobs:
           CONFIG_ID: ''
           SNAPSHOT_SHA: ''
         with:
-          source: ${{ matrix.source }}
+          source: production-clone
           config_only: 'true'
           snapshot_url: https://example.invalid/synthetic.sql
           test_user: synthetic
