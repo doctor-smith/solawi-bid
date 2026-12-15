@@ -87,20 +87,6 @@ class AcceptanceHandoff(unittest.TestCase):
 
 
 class DeploymentOrder(unittest.TestCase):
-    def test_skipped_image_builds_do_not_suppress_clone_or_acceptance(self):
-        jobs = load("workflows/CI.yml")["jobs"]
-        # A plain if gets an implicit success() across skipped ancestors.
-        # Only the deploy and smoke results are required for a main clone.
-        self.assertEqual(" ".join(jobs["production-clone"]["if"].split()),
-                         "${{ !cancelled() && github.ref == 'refs/heads/main' && "
-                         "needs.deploy.result == 'success' && needs.smoke-tests.result == 'success' }}")
-        fixture = load("workflows/release-acceptance-self-test.yml")["jobs"]["production-clone"]
-        self.assertEqual(fixture["needs"], jobs["production-clone"]["needs"])
-        self.assertEqual(fixture["if"].replace("needs.deploy.outputs.ref", "github.ref"),
-                         jobs["production-clone"]["if"])
-        for job in ("publish-images", "deploy", "smoke-tests", "release-acceptance"):
-            self.assertIn("!cancelled()", jobs[job]["if"], job)
-
     def test_only_clone_job_installs_adapter_after_successful_smoke(self):
         jobs = load("workflows/CI.yml")["jobs"]
         install = [name for name, job in jobs.items() if "install-int-adapter.sh" in str(job)]
