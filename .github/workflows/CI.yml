@@ -924,17 +924,6 @@ jobs:
         run: |
           echo "Backend: ${{ needs.publish-images.outputs.backend }}"
           echo "Frontend: ${{ needs.publish-images.outputs.frontend }}"
-      - name: Install or verify the pinned INT backup adapter
-        if: github.ref == 'refs/heads/main' && vars.INT_HANDOFF_ENABLED == 'true'
-        env:
-          SERVER_ADDRESS: ${{ vars.SERVER_ADDRESS }}
-          SERVER_USER: ${{ vars.SERVER_USER }}
-          SERVER_KEY: ${{ secrets.SERVER_KEY }}
-          Q_KNOWN_HOSTS: ${{ vars.Q_KNOWN_HOSTS }}
-          Q_ADAPTER_B64: ${{ secrets.Q_ADAPTER_B64 }}
-          Q_ADAPTER_SHA256: ${{ vars.Q_ADAPTER_SHA256 }}
-        run: bash infrastructure/ansible/install-int-adapter.sh
-
       - name: Deploy Application
         uses: ./.github/actions/deploy-application
         env:
@@ -999,11 +988,39 @@ jobs:
         run: |
           ./gradlew :e2e:smokeTest --no-daemon
 
+  production-clone:
+    name: Prepare production clone
+    needs: [deploy, smoke-tests]
+    if: github.ref == 'refs/heads/main' && needs.deploy.result == 'success' && needs.smoke-tests.result == 'success'
+    environment: Staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    permissions:
+      contents: read
+    steps:
+      - name: Require the protected handoff
+        env:
+          ENABLED: ${{ vars.INT_HANDOFF_ENABLED }}
+        run: |
+          [[ "$ENABLED" == true ]] || { echo "::error::Signed production clone required"; exit 1; }
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install the pinned adapter and prepare the isolated P snapshot
+        env:
+          SERVER_ADDRESS: ${{ vars.SERVER_ADDRESS }}
+          SERVER_USER: ${{ vars.SERVER_USER }}
+          SERVER_KEY: ${{ secrets.SERVER_KEY }}
+          Q_KNOWN_HOSTS: ${{ vars.Q_KNOWN_HOSTS }}
+          Q_ADAPTER_B64: ${{ secrets.Q_ADAPTER_B64 }}
+          Q_ADAPTER_SHA256: ${{ vars.Q_ADAPTER_SHA256 }}
+        run: bash infrastructure/ansible/install-int-adapter.sh export
+
   release-acceptance:
-    needs: [publish-images, deploy, smoke-tests]
+    needs: [publish-images, deploy, smoke-tests, production-clone]
     if: >-
       ${{ !cancelled() && needs.publish-images.result == 'success' &&
-      ((github.ref == 'refs/heads/main' && needs.deploy.result == 'success' && needs.smoke-tests.result == 'success')
+      ((github.ref == 'refs/heads/main' && needs.deploy.result == 'success' && needs.smoke-tests.result == 'success' && needs.production-clone.result == 'success')
       || startsWith(github.ref, 'refs/heads/hotfix/')) }}
     uses: ./.github/workflows/release-acceptance.yml
     with:

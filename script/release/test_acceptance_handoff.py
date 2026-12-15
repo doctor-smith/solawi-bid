@@ -84,3 +84,28 @@ class AcceptanceHandoff(unittest.TestCase):
                               GITHUB_REF="refs/heads/main", SNAPSHOT_SHA=pin,
                               USERNAME="fixture", PASSWORD="fixture", GITHUB_STEP_SUMMARY="/dev/null")
             self.assertNotEqual(result.returncode, 0)
+
+
+class DeploymentOrder(unittest.TestCase):
+    def test_only_clone_job_installs_adapter_after_successful_smoke(self):
+        jobs = load("workflows/CI.yml")["jobs"]
+        install = [name for name, job in jobs.items() if "install-int-adapter.sh" in str(job)]
+        self.assertEqual(install, ["production-clone"])
+        clone = jobs["production-clone"]
+        self.assertEqual(clone["needs"], ["deploy", "smoke-tests"])
+        for condition in ("github.ref == 'refs/heads/main'", "needs.deploy.result == 'success'",
+                          "needs.smoke-tests.result == 'success'"):
+            self.assertIn(condition, clone["if"])
+        acceptance = jobs["release-acceptance"]
+        self.assertIn("production-clone", acceptance["needs"])
+        self.assertIn("needs.production-clone.result == 'success'", acceptance["if"])
+        self.assertIn("startsWith(github.ref, 'refs/heads/hotfix/')", acceptance["if"])
+
+    def test_no_int_predeploy_dump_and_keep_prod_backups(self):
+        play = load("../infrastructure/ansible/deploy-application.yml")[0]
+        self.assertNotIn("tools.release_contract.q_host", str(play))
+        dumps = [t for t in play["tasks"] if "mysqldump" in str(t)]
+        self.assertEqual(len(dumps), 2)
+        self.assertEqual({t["when"] for t in dumps}, {
+            "environment_letter != 'Q'",
+            "environment_letter != 'Q' and (backup_system_db | default(false) | bool)"})
