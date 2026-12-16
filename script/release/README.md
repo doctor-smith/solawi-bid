@@ -8,6 +8,34 @@ A normal tag must point to the current tested main tip. For a hotfix, branch fro
 
 Keep the branch until deployment completes. The manifest attests the reviewed backport. Git ancestry alone does not prove semantic equivalence. Use a new protected tag (vX.Y.Z or vX.Y.Z.N). Check the diff and digest summary before approval. The Production job verifies the candidate again and deploys pinned images. Remove the variable after success. If the last deployment failed reconcile the actual live state and deployment records before continuing. Missing artifacts require a new verified branch build. Never bypass by retagging an earlier workflow.
 
+## Deployment tags and milestone releases (SMA-656)
+
+Each PROD deployment starts with the push of one new annotated Git tag.
+Use the full commit SHA from the accepted main run or the verified hotfix
+candidate above. Set `TAG`, `SHA` and `SUMMARY` in your shell first.
+
+```bash
+git fetch origin --tags
+git tag -a "${TAG:?}" "${SHA:?}" -m "${SUMMARY:?}"
+git show --no-patch "refs/tags/$TAG"
+```
+
+Check the version, message and commit before pushing only that tag.
+The following command starts the PROD workflow, including the existing gates.
+
+```bash
+git push --no-follow-tags origin "refs/tags/${TAG:?}:refs/tags/$TAG"
+```
+
+For a milestone, publish release notes in GitHub **Releases** after deployment.
+Select the existing deployment tag. Creating another tag would trigger another
+deployment. Leave existing tags in place.
+
+PROD takes its version from the pushed tag. INT uses `git describe --tags --abbrev=0`
+on main, and DEV uses it on the merge base with main. When multiple tags point
+to one commit, Git prefers annotated tags over lightweight tags, even if the
+lightweight tag has a higher version number.
+
 Run offline tests with python3 -B -m unittest discover script/release. Exercise approval, rejection, a stale base, and the registry paths in a disposable repository before enabling production. No live deployment is part of this test.
 
 ## Deferred task · Production rollback

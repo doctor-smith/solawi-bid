@@ -42,15 +42,18 @@ jobs:
         run: |
           set -euo pipefail
 
-          git fetch origin main --tags
-
+          # A tag checkout can store the peeled commit locally. Fetching the
+          # annotated tag again would collide. The release gate verifies its SHA.
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             VERSION="$GITHUB_REF_NAME"
-          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            VERSION=$(git describe --tags --abbrev=0 HEAD)
           else
-            BASE_COMMIT=$(git merge-base HEAD origin/main)
-            VERSION=$(git describe --tags --abbrev=0 "$BASE_COMMIT")
+            git fetch origin main --tags
+            if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+              VERSION=$(git describe --tags --abbrev=0 HEAD)
+            else
+              BASE_COMMIT=$(git merge-base HEAD origin/main)
+              VERSION=$(git describe --tags --abbrev=0 "$BASE_COMMIT")
+            fi
           fi
 
           echo "Application version: $VERSION"
