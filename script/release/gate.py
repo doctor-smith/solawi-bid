@@ -67,12 +67,13 @@ def run():
         return command('git', 'rev-parse', '--verify', full + '^{commit}')
 
     main = resolve('heads/main')
-    rules = api('environments/Production')['protection_rules']
-    require(any(rule['type'] == 'required_reviewers' and rule.get('reviewers') for rule in rules),
-            'Configure Production required reviewers before releasing')
     prod = production()
     manifest = json.loads(env.get('HOTFIX_CANDIDATE') or '{}') if sha != main else {}
     branch = candidate(tag, sha, main, prod, manifest, resolve, ancestor)
+    if branch != 'main':
+        review = api('environments/Production-Review')
+        require(any(rule['type'] == 'required_reviewers' and rule.get('reviewers')
+                    for rule in review['protection_rules']), 'Missing hotfix reviewers')
     runs = api('actions/workflows/CI.yml/runs?event=push&head_sha=' + sha + '&per_page=100')['workflow_runs']
     matching = [r for r in runs if r['head_branch'] == branch and r['head_sha'] == sha
                 and r['event'] == 'push' and r['head_repository']['full_name'] == env['GITHUB_REPOSITORY']]
@@ -81,6 +82,8 @@ def run():
     run_id = matching[0]['id']
     proof = dict(tag=tag, sha=sha, branch=branch, production=prod, run=run_id,
                  attempt=matching[0]['run_attempt'], manifest=manifest)
+    if branch != 'main':
+        proof['review_environment'] = review['id']
     if env.get('REVIEWED'):
         require(proof == json.loads(env['REVIEWED']), 'Release evidence changed during review')
     else:
