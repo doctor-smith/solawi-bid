@@ -31,6 +31,7 @@ plugins{
     alias(libs.plugins.kover) apply false
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.evoleq.fp.axioms) apply false
+    alias(libs.plugins.evoleq.bees.n.drones)
 }
 val isCI = System.getenv("CI")?.toBoolean() == true
 
@@ -64,6 +65,12 @@ if (!isCI) {
     }
 }
 
+
+breed {
+    projectId.set("solawi-bid")
+    missionId.set("SMA-475")
+    verificationContractId.set("solawi-bid-alpha-v1")
+}
 
 tasks.register<Exec>("installGitHooks") {
     group = "setup"
