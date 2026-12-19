@@ -213,16 +213,27 @@ class BankingPage(private val page: Page) {
         bic: String
     ): ApiBankAccount = with(CustomerBankAccountsManagement()){
         open()
+        page.waitForLoadingToFinish()
 
         page.clickOn("banking.page.customer-bank-accounts.create-button")
 
         val modal = page.getByDataId("banking.upsert-bank-account.modal")
         PlaywrightAssertions.assertThat(modal).isVisible()
+        page.waitForLoadingToFinish()
 
         // fill search box
-        page.getByDataId("banking.bank-account.upsert-with-user-search.form.search-input").fill(username)
+        val searchInput = page.getByDataId("banking.bank-account.upsert-with-user-search.form.search-input")
+        searchInput.fill(username)
+        page.waitForLoadingToFinish()
 
-        modal.getByText(username, Locator.GetByTextOptions().setExact(true)).click()
+        val userResult = modal.getByText(username, Locator.GetByTextOptions().setExact(true))
+        userResult.waitFor(
+            Locator.WaitForOptions()
+                .setTimeout(30_000.0)
+                .setState(com.microsoft.playwright.options.WaitForSelectorState.VISIBLE)
+        )
+        page.waitForLoadingToFinish()
+        userResult.click()
 
         page.locator("#account-holder").fill(accountHolder)
         page.locator("#iban").fill(iban)
