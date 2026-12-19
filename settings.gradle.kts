@@ -16,6 +16,16 @@ pluginManagement {
         maven { url = uri("https://jitpack.io") }
         google()
         mavenLocal()
+        maven("https://maven.pkg.github.com/evoleq/breed") {
+            content {
+                includeGroup("org.evoleq.bees.n.drones")
+                includeGroup("org.evoleq.breed")
+            }
+            credentials {
+                username = providers.gradleProperty("breedPackagesUser").orNull
+                password = providers.gradleProperty("breedPackagesToken").orNull
+            }
+        }
         maven("https://maven.pkg.jetbrains.space/public/p/compose/dev")
         maven ("https://maven.pkg.jetbrains.space/public/p/ktor/eap")
     }
