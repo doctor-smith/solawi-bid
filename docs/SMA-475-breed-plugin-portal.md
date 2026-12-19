@@ -56,3 +56,40 @@ Its SHA-256 was `c66b2a52eb8b6c57bba413f224da3c9cc25a73df69bb54a5344c325747c2de7
 Gradle reported `org.evoleq.breed.gradle.WriteBreedPilotConfig` in the help
 output. No pilot configuration was generated, no role was started and no
 application or E2E tests were run.
+
+## Commit, push and CI on 2026-12-19
+
+- Local HEAD and the remote branch both started at `9efa144d`. The staged diff
+  contained only this report, the version catalog and the root settings.
+  `git diff --cached --check` passed. No tracked build or workflow references
+  to Breed GitHub Packages credentials remained.
+- The regular pre-commit hook ran `./gradlew detektAll -PstagedOnly=true`
+  and passed in 52 seconds (exit 0). Individual Detekt tasks were skipped
+  or up to date. Gradle reported existing KSP, Compose and deprecation warnings.
+- [Commit f129c857](https://github.com/doctor-smith/solawi-bid/commit/f129c857129997200a1a6ec4cb87654f153d0b92)
+  was pushed to `origin/fix/sma-475-flaky-breed-alpha2` (exit 0).
+  The branch name predates the Alpha.3 update. The push triggered
+  [Continuous Integration, run 50526719017](https://github.com/doctor-smith/solawi-bid/actions/runs/50526719017)
+  for that exact SHA. GitHub Actions orchestrated the run. No Breed
+  mission or role was started.
+- [Backend image](https://github.com/doctor-smith/solawi-bid/actions/runs/50526719017/job/155904050601)
+  and [frontend image](https://github.com/doctor-smith/solawi-bid/actions/runs/50526719017/job/155904050626)
+  passed. Both initial cache-warming builds could not resolve the JitPack
+  dependency `org.evoleq.fp-axioms-plugin:0.1.4`. The Dockerfiles
+  allow this step to fail (`|| true`). The subsequent Gradle builds passed.
+  Docker uses the dedicated backend and frontend settings files. The local
+  resolution check above exercised the root settings.
+- The E2E runner image built successfully. The [E2E job](https://github.com/doctor-smith/solawi-bid/actions/runs/50526719017/job/155909015870)
+  failed in the Playwright step with exit code 1 before any test ran.
+  Gradle stopped at `buildSrc/build.gradle.kts:1`. Three requests for the
+  `org.gradle.kotlin.kotlin-dsl` 5.2.0 marker POM at `repo.maven.apache.org`
+  received HTTP 429 (Too Many Requests) at 19:15:29–19:15:30 UTC.
+  This plugin uses the separate [buildSrc settings](../buildSrc/settings.gradle.kts),
+  which were unchanged. The log does not report a Breed resolution failure.
+- Run 50526719017 ended in failure at 19:15:37 UTC. Seven jobs passed,
+  one failed, and five were skipped, including application deployment
+  and smoke tests. The local Portal result remains valid. This run provides
+  no result for the E2E test cases.
+- Every push triggers [the branch workflow](https://github.com/doctor-smith/solawi-bid/actions/workflows/CI.yml?query=branch%3Afix%2Fsma-475-flaky-breed-alpha2).
+  Check the documentation commit's run separately. It changes no build
+  inputs, so its result can be compared with the first run above.
