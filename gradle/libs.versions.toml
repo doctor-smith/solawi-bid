@@ -1,7 +1,7 @@
 [versions]
 android = "8.4.0"
 benasher-uuid = "0.6.0"
-bees-n-drones = "0.1.0-alpha.1"
+bees-n-drones = "0.1.0-alpha.2"
 cdimascio-dotenv-kotlin =  "6.4.1"
 compose = "1.8.0"
 detekt = "1.23.8"
