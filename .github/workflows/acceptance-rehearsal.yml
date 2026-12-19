@@ -1,0 +1,56 @@
+name: Isolated acceptance rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: Main push run with candidate images (blank selects latest main push)
+        type: string
+        required: false
+  push:
+    branches: ['sma-647/acceptance-preflight']
+    paths: ['e2e/**/BankingPage.kt', 'script/release/domains.py', 'script/release/rehearsal.sql', 'e2e/**/SnapshotAcceptanceTest.kt', '.github/actions/acceptance-clone/**', '.github/workflows/acceptance-rehearsal.yml', 'script/release/clone.sh', 'e2e/**/AuthorizationAcceptanceTest.kt']
+permissions:
+  contents: read
+  packages: read
+  actions: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DATA_SOURCE: synthetic
+      CONFIG_ID: rehearsal-v1
+      FORCE_FULL: 'true'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify snapshot comparisons and acceptance inventory
+        run: python3 -B -m unittest discover script/release
+      - name: Load immutable images from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.candidate_run }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RUN" ]]; then
+            RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/CI.yml/runs?branch=main&event=push&per_page=1" --jq '.workflow_runs[0].id')
+          fi
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" | jq -er 'select(.event=="push" and .head_branch=="main" and .path==".github/workflows/CI.yml") | .head_sha')
+          gh run download "$RUN" -n "candidate-$sha" -D "$RUNNER_TEMP/candidate"
+          for part in frontend backend; do
+            digest=$(jq -er --arg p "$part" --arg s "$sha" 'select(.sha==$s) | .[$p]' "$RUNNER_TEMP/candidate/images.json")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "${part^^}_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/$part@$digest" >> "$GITHUB_ENV"
+          done
+          echo "Synthetic rehearsal only · main $sha · run $RUN" >> "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/acceptance-clone
+        with:
+          mode: rehearse
+          test_user: ${{ vars.TEST_USER }}
+          test_password: ${{ secrets.TEST_USER_PASSWORD }}
+      - name: Require all nine cases without publishing release evidence
+        run: |
+          jq -e '.source=="synthetic" and .status=="PASSED" and ([range(1;10) | "RA-00\(.)"] - (.cases | keys) | length)==0 and all(.cases[]; .actual=="PASSED")' report.json
+          jq -r '.cases[] | [.id, .actual] | @tsv' report.json

@@ -65,6 +65,9 @@ class BankingPage(private val page: Page) {
             const val BASE_ID = "banking.page.sepa-collections"
         }
 
+        fun collectionKey(key: String): Locator =
+            locator.getByText(key, Locator.GetByTextOptions().setExact(true))
+
         override fun trigger(): Locator {
             return locator.getByDataId("${BASE_ID}.chevron")
         }
@@ -221,19 +224,18 @@ class BankingPage(private val page: Page) {
         PlaywrightAssertions.assertThat(modal).isVisible()
         page.waitForLoadingToFinish()
 
-        // fill search box
-        val searchInput = page.getByDataId("banking.bank-account.upsert-with-user-search.form.search-input")
-        searchInput.fill(username)
-        page.waitForLoadingToFinish()
+        val form = "banking.bank-account.upsert-with-user-search.form"
+        val search = modal.getByDataId("$form.search-input")
+        search.fill(username)
+        search.press("Enter")
 
-        val userResult = modal.getByText(username, Locator.GetByTextOptions().setExact(true))
-        userResult.waitFor(
-            Locator.WaitForOptions()
-                .setTimeout(30_000.0)
-                .setState(com.microsoft.playwright.options.WaitForSelectorState.VISIBLE)
-        )
-        page.waitForLoadingToFinish()
-        userResult.click()
+        val result = modal.getByText(username, Locator.GetByTextOptions().setExact(true))
+        val select = modal.locator("[data-id^='$form.search-list.select.']")
+        PlaywrightAssertions.assertThat(select).hasCount(1)
+        PlaywrightAssertions.assertThat(result).isVisible()
+        val userId = requireNotNull(select.getAttribute("data-id")).removePrefix("$form.search-list.select.")
+        select.click()
+        PlaywrightAssertions.assertThat(modal.getByDataId("$form.search-list.deselect.$userId")).isVisible()
 
         page.locator("#account-holder").fill(accountHolder)
         page.locator("#iban").fill(iban)

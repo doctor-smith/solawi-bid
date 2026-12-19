@@ -1,0 +1,112 @@
+name: Release Acceptance
+description: Validate configuration and test the pinned candidate on a disposable clone
+inputs:
+  source:
+    description: source
+    required: true
+  candidate_run:
+    description: candidate run
+    required: false
+  config_only:
+    description: config only
+    required: true
+  snapshot_url:
+    description: snapshot url
+    required: true
+  test_user:
+    description: test user
+    required: true
+  test_password:
+    description: test password
+    required: true
+runs:
+  using: composite
+  steps:
+      - name: Validate acceptance configuration
+        env:
+          URL: ${{ inputs.snapshot_url }}
+          USERNAME: ${{ inputs.test_user }}
+          PASSWORD: ${{ inputs.test_password }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${{ inputs.config_only == 'true' }}" == true || "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/hotfix/* ]]
+          [[ "$DATA_SOURCE" == production-clone ]]
+          missing=()
+          if [[ "${INT_HANDOFF:-false}" != true || "${{ inputs.config_only }}" != true ]]; then
+            [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ ]] || missing+=(ANON_PROD_SNAPSHOT_SHA)
+          fi
+          [[ -n "$USERNAME" ]] || missing+=(ACCEPTANCE_TEST_USER)
+          [[ -n "$PASSWORD" ]] || missing+=(ACCEPTANCE_TEST_PASSWORD)
+          if [[ "${INT_HANDOFF:-false}" != true ]]; then
+            [[ "$CONFIG_ID" =~ [^[:space:]] ]] || missing+=(ACCEPTANCE_CONFIG_ID)
+            [[ "$URL" == https://?* ]] || missing+=(ANON_PROD_SNAPSHOT_URL)
+          fi
+          if (( ${#missing[@]} )); then
+            msg="ReleaseAcceptance ($DATA_SOURCE) BLOCKED - missing or invalid settings: ${missing[*]}"
+            echo "::error::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Configuration present for $DATA_SOURCE. No release evidence from this check." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Resolve candidate
+        if: inputs.config_only != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.candidate_run }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$RUN" ]]; then
+            RUN=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/CI.yml/runs" \
+              -f event=push -f branch="$GITHUB_REF_NAME" -f head_sha="$GITHUB_SHA" \
+              -f per_page=1 --jq '.workflow_runs[0].id // empty')
+          fi
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::No push CI candidate for this branch and SHA"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" |
+            jq -e --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" '
+              .event=="push" and .head_sha==$sha and .head_branch==$branch and .path==".github/workflows/CI.yml"' >/dev/null
+          gh run download "$RUN" -n "candidate-$GITHUB_SHA" -D "$RUNNER_TEMP/candidate"
+          for part in frontend backend; do
+            digest=$(jq -er --arg p "$part" --arg s "$GITHUB_SHA" 'select(.sha==$s) | .[$p]' "$RUNNER_TEMP/candidate/images.json")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "${part^^}_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/$part@$digest" >> "$GITHUB_ENV"
+          done
+          # Missing/expired evidence only prevents simulated reuse.
+          prev=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs" -f branch="$GITHUB_REF_NAME" -f per_page=100 |
+            jq -r --argjson id "$GITHUB_RUN_ID" '[.workflow_runs[] | select(.id < $id and (.path==".github/workflows/CI.yml" or .path==".github/workflows/release-acceptance.yml"))][0].id // empty') || prev=''
+          if [[ -n "$prev" ]]; then
+            gh run download "$prev" -n "acceptance-$DATA_SOURCE" -D prior || rm -f prior/report.json
+          fi
+
+      - uses: ./.github/actions/acceptance-clone
+        if: inputs.config_only != 'true'
+        with:
+          mode: start
+          snapshot_url: ${{ inputs.snapshot_url }}
+          test_user: ${{ inputs.test_user }}
+          test_password: ${{ inputs.test_password }}
+
+      - name: Record blocked setup
+        if: failure() && inputs.config_only != 'true'
+        shell: bash
+        run: |
+          if [[ ! -f report.json ]]; then
+            COMPLETE=false python3 script/release/shadow.py || jq -e '.status == "BLOCKED"' report.json >/dev/null
+          fi
+
+      - name: Include signed snapshot binding for promotion
+        if: success() && env.INT_HANDOFF == 'true' && inputs.config_only != 'true'
+        shell: bash
+        run: cp "$RUNNER_TEMP/snapshot.json" "$RUNNER_TEMP/snapshot.sig" .
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.config_only != 'true'
+        with:
+          name: acceptance-${{ inputs.source }}
+          path: |
+            report.json
+            snapshot.json
+            snapshot.sig
+          if-no-files-found: error
+          overwrite: true

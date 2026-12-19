@@ -20,7 +20,6 @@ import org.evoleq.optics.storage.nextId
 import org.evoleq.optics.storage.put
 import org.jetbrains.compose.web.css.Color
 import org.jetbrains.compose.web.dom.ElementScope
-import org.jetbrains.letsPlot.commons.intern.filterNotNullValues
 import org.solyton.solawi.bid.module.banking.data.BIC
 import org.solyton.solawi.bid.module.banking.data.IBAN
 import org.solyton.solawi.bid.module.banking.data.api.AccountType
@@ -72,7 +71,7 @@ fun ImportBankAccountsModal(
 
     val usernameToBankAccount = bankAccounts.associateBy { bankAccount ->
         userIdToUser[bankAccount.userId.value]
-    }.filterNotNullValues()
+    }.filterValues { it != null }.mapValues { requireNotNull(it.value) }
 
     */
 

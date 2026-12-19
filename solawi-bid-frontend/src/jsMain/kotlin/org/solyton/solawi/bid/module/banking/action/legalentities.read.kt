@@ -3,13 +3,12 @@ package org.solyton.solawi.bid.module.banking.action
 import io.ktor.http.*
 import org.evoleq.compose.Markup
 import org.evoleq.math.Writer
-import org.evoleq.math.contraMap
 import org.evoleq.optics.storage.Action
 import org.evoleq.optics.storage.suffixed
 import org.solyton.solawi.bid.module.banking.data.api.ApiLegalEntity
 import org.solyton.solawi.bid.module.banking.data.api.ReadLegalEntity
 import org.solyton.solawi.bid.module.banking.data.application.BankingApplication
-import org.solyton.solawi.bid.module.banking.data.application.legalEntity
+import org.solyton.solawi.bid.module.banking.data.sepa.SepaModule
 import org.solyton.solawi.bid.module.banking.data.toDomainType
 
 
@@ -30,7 +29,11 @@ fun readPersonalLegalEntity(
     name = READ_PERSONAL_LEGAL_ENTITY.suffixed(nameSuffix),
     reader = {_ -> ReadLegalEntity(listOf("party" to partyId))},
     endPoint = ReadLegalEntity::class,
-    writer = legalEntity.set contraMap { legalEntity -> legalEntity.toDomainType() },
+    writer = { response -> { app ->
+        val entity = response.toDomainType()
+        val sameEntity = app.legalEntity.legalEntityId == entity.legalEntityId
+        app.copy(legalEntity = entity, sepaModule = if (sameEntity) app.sepaModule else SepaModule())
+    } },
     onError = onError,
     failOnError = onError == null
 )

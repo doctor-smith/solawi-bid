@@ -99,22 +99,15 @@ fun SepaPaymentHistoryList(
 ) {
     val paymentsMap = sepaPayments.emit().associateBy { it.sepaPaymentId }
     val mandatesMap = sepaMandates.emit().associateBy { it.sepaMandateId }
-    // All links need to point to payments in the given list (usually
-    // provided by the current collection)
-    val allowedLinks = sepaPaymentLinks.emit().filter {
-        paymentsMap.containsKey(it.successorId)  &&
-        paymentsMap.containsKey(it.predecessorId)
-    }
-    val paymentHistory = SepaPaymentHistories.build( paymentsMap.keys.toList(), allowedLinks )
+    val paymentHistory = SepaPaymentHistories.build(paymentsMap.keys.toList(), sepaPaymentLinks.emit())
     val periodicPayments = paymentHistory.toPeriodicPayments(paymentsMap, mandatesMap)
 
     // stores the filter state
     var filter by remember { mutableStateOf(HistoryFilter()) }
-    var filteredPeriodicPayments by remember { mutableStateOf(periodicPayments) }
     var sortOrder by remember { mutableStateOf(HistorySortOrder())}
 
-    LaunchedEffect(filter, periodicPayments, sortOrder){
-        filteredPeriodicPayments = periodicPayments.filter {
+    val filteredPeriodicPayments = remember(filter, periodicPayments, sortOrder) {
+        periodicPayments.filter {
             filter applyTo it
         }.sortedBy(sortOrder)
     }

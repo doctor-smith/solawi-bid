@@ -38,7 +38,7 @@ data class SepaPaymentHistories(val all: List<SepaPaymentHistory.Initial>) {
     
     fun hasSuccessors(id: SepaPaymentId): Boolean {
         val candidate = get(id)
-        return candidate != null && candidate is SepaPaymentHistory.Successor.Node && candidate.links.isNotEmpty()
+        return candidate is SepaPaymentHistory.Links && candidate.links.isNotEmpty()
     }
 
     fun didNotFail(id: SepaPaymentId): Boolean {
@@ -96,8 +96,6 @@ data class SepaPaymentHistories(val all: List<SepaPaymentHistory.Initial>) {
         for (initial in all) {
             // Check if the initial directly contains the id in its links
             if (hasSuccessorWithId(initial.links)) {
-                println(">>>>>>>>>>>>>>>>>>>>>> initial case")
-                println("id = ${initial.id}")
                 return initial
             }
             // Recursively search in the initial's successors
@@ -144,24 +142,12 @@ data class SepaPaymentHistories(val all: List<SepaPaymentHistory.Initial>) {
 
     companion object {
         fun build(paymentIds: List<SepaPaymentId>, links: List<SepaPaymentLink>): SepaPaymentHistories {
-            // Group links by predecessor to quickly find successors
-            val successorsByPredecessor = links.groupBy { it.predecessorId }
-
-            // Find all payment IDs that are successors (not roots)
-            val allSuccessorIds = links.map { it.successorId }.toSet()
-
-            // Find root payments (those that are predecessors but never successors)
-            val rootIdsFromLinks = links.map { it.predecessorId }.distinct()
-                .filterNot { it in allSuccessorIds }
-            // Build list of paymentIds which do not appear in links
-            val rootIdsRest = paymentIds.filterNot {
-                id -> id in links.flatMap {
-                    listOf(it.successorId, it.predecessorId)
-                }.distinct()
-            }
-            // Put all root ids together
-            val rootIds = rootIdsFromLinks + rootIdsRest
-
+            // The management dialog receives links for the entire creditor, but shows one collection.
+            val visibleIds = paymentIds.toSet()
+            val visibleLinks = links.filter { it.predecessorId in visibleIds && it.successorId in visibleIds }
+            val successorsByPredecessor = visibleLinks.groupBy { it.predecessorId }
+            val allSuccessorIds = visibleLinks.map { it.successorId }.toSet()
+            val rootIds = (successorsByPredecessor.keys + visibleIds).filterNot { it in allSuccessorIds }
 
             // Recursive function to build successor tree
             fun buildSuccessors(paymentId: SepaPaymentId): List<SepaPaymentHistory.Successor> {

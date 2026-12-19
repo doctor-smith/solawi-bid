@@ -65,11 +65,23 @@ ENV BACKEND_PORT="8081"
 COPY infrastructure/nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /build/solawi-bid-frontend/build/dist/js/productionExecutable/ /usr/share/nginx/html
 # CMD ["sh", "-c", "envsubst < /usr/share/nginx/html/config.json.template > /usr/share/nginx/html/config.json && nginx -g 'daemon off;'"]
-RUN printf '{"commit":"%s","version":"%s"}\n' \
-    "$GIT_SHA" "$APPLICATION_VERSION" \
-    > /usr/share/nginx/html/version.json
+# Keep the image revision immutable. A promoted image gets its tag at startup.
+RUN printf '%s\n' "$GIT_SHA" > /etc/solyton-commit && \
+    printf '%s\n' "$APPLICATION_VERSION" > /etc/solyton-build-version
 
-CMD ["sh", "-c", "\
+COPY --chmod=755 <<'VERSION_SCRIPT' /usr/local/bin/with-version
+#!/bin/sh
+set -eu
+commit=$(cat /etc/solyton-commit)
+version=${APPLICATION_VERSION:-$(cat /etc/solyton-build-version)}
+case "$version" in
+    ''|*[!A-Za-z0-9._+-]*) echo "Invalid application version" >&2; exit 1 ;;
+esac
+printf '{"commit":"%s","version":"%s"}\n' "$commit" "$version" > /usr/share/nginx/html/version.json
+exec "$@"
+VERSION_SCRIPT
+
+CMD ["/usr/local/bin/with-version", "sh", "-c", "\
   set -eu; \
   TEMPLATE=/usr/share/nginx/html/config.json.template; \
   if [ ! -f \"$TEMPLATE\" ]; then \

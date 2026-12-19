@@ -57,38 +57,47 @@ class SetupShareEnvironmentWorkflow(
             organizationName = input.organizationName
         )
 
-        val organizationInput = CreateOrganizationInput(input.organizationName)
-        val organization = run(CreateOrganizationWorkflow(this)) withInput organizationInput.copy(
-            appsToBook = organizationInput.appsToBook + input.additionalApplications
-        )
-
-        val banking = run(SetupBankingWorkflow(this)) withInput SetupBankingInput(
-            organizationName = input.organizationName,
-            fiscalYears = input.fiscalYears,
-            creditorBankAccount = input.creditorBankAccount,
-            debtorBankAccount = input.debtorBankAccount,
-            debtorName = memberName
-        )
-
-        val distributionPoint = run(SetupDistributionWorkflow(this)) withInput SetupDistributionInput(
-            organizationName = input.organizationName,
-            distributionPointName = input.distributionPointName
-        )
-
-        val shares = run(SetupSharesWorkflow(this)) withInput SetupSharesInput(
-            organizationName = input.organizationName,
-            shareTypeName = input.shareTypeName,
-            shareTypeKey = input.shareTypeKey,
-            shareTypeDescription = input.shareTypeDescription,
-            offers = input.offers
-        )
-
-        return ShareEnvironmentSetupResult(
-            userProfile = userProfile,
-            organization = organization,
-            banking = banking,
-            distributionPoint = distributionPoint,
-            shares = shares
-        )
+        return setupShareOrganization(input, userProfile)
     }
+}
+
+/** Reuse the current profile when a scenario provisions more than one organization. */
+internal fun TestUserContext.setupShareOrganization(
+    input: SetupShareEnvironmentInput,
+    userProfile: UserProfile
+): ShareEnvironmentSetupResult {
+    val memberName = "${input.firstname.value} ${input.lastname.value}"
+    val organizationInput = CreateOrganizationInput(input.organizationName)
+    val organization = run(CreateOrganizationWorkflow(this)) withInput organizationInput.copy(
+        appsToBook = organizationInput.appsToBook + input.additionalApplications
+    )
+
+    val banking = run(SetupBankingWorkflow(this)) withInput SetupBankingInput(
+        organizationName = input.organizationName,
+        fiscalYears = input.fiscalYears,
+        creditorBankAccount = input.creditorBankAccount,
+        debtorBankAccount = input.debtorBankAccount,
+        debtorName = memberName
+    )
+
+    val distributionPoint = run(SetupDistributionWorkflow(this)) withInput SetupDistributionInput(
+        organizationName = input.organizationName,
+        distributionPointName = input.distributionPointName
+    )
+
+    val shares = run(SetupSharesWorkflow(this)) withInput SetupSharesInput(
+        organizationName = input.organizationName,
+        shareTypeName = input.shareTypeName,
+        shareTypeKey = input.shareTypeKey,
+        shareTypeDescription = input.shareTypeDescription,
+        offers = input.offers
+    )
+
+    return ShareEnvironmentSetupResult(
+        userProfile = userProfile,
+        organization = organization,
+        banking = banking,
+        distributionPoint = distributionPoint,
+        shares = shares
+    )
 }

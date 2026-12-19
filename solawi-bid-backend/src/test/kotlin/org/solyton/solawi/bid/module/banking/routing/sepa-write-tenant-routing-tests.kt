@@ -34,11 +34,24 @@ internal class SepaWriteTenantRoutingTests {
     @Api
     @ParameterizedTest(name = "{0}")
     @MethodSource("mutations")
-    fun crossTenantMutationIsRejectedWithoutChangingStoredSepaData(mutation: SepaMutation) = runBlocking {
+    fun crossTenantMutationIsRejectedWithoutChangingStoredSepaData(mutation: SepaMutation) =
+        verifyDeniedMutation(mutation, grantBoth = false)
+
+    @Api
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("crossCreditorLinks")
+    fun crossCreditorLinksAreRejectedEvenWithBothPermissions(mutation: SepaMutation) =
+        verifyDeniedMutation(mutation, grantBoth = true)
+
+    private fun verifyDeniedMutation(mutation: SepaMutation, grantBoth: Boolean) = runBlocking {
         testApplication {
             val database = useApplicationTestDatabase()
             val token = client.getTestToken(SOURCE_USER)
-            val fixture = transaction(database) { seedBanking() }
+            val fixture = transaction(database) {
+                seedBanking().also {
+                    if (grantBoth) it.providers.destination.grantTo(it.providers.sourceUserId)
+                }
+            }
             fun storedRows() = transaction(database) {
                 sepaTables.associateWith { table ->
                     table.selectAll().map { row -> table.columns.map { column -> row[column] } }.toSet()
@@ -76,6 +89,12 @@ internal class SepaWriteTenantRoutingTests {
         )
 
         private val signedAt = LocalDateTime(2026, 12, 1, 9, 0)
+
+        @JvmStatic
+        fun crossCreditorLinks() = mutations().filter {
+            it.path == "payments/create-ad-hoc" || it.scenario == "foreign target message" ||
+                it.scenario == "foreign message after valid update"
+        }
 
         @JvmStatic
         fun mutations(): List<SepaMutation> = listOf(
@@ -137,6 +156,12 @@ internal class SepaWriteTenantRoutingTests {
             },
             mutation(HttpMethod.Patch, "payments/update", "foreign target message") { (_, source, destination) ->
                 paymentUpdate(source).copy(sepaMessageId = destination.messageId)
+            },
+            mutation(HttpMethod.Patch, "payments/update-many", "foreign message after valid update") { (_, source, destination) ->
+                UpdateSepaPayments(listOf(
+                    paymentUpdate(source),
+                    paymentUpdate(destination).copy(sepaMessageId = source.messageId)
+                ))
             },
             mutation(HttpMethod.Patch, "payments/update-many", "mixed payment providers") { (_, source, destination) ->
                 UpdateSepaPayments(listOf(paymentUpdate(source), paymentUpdate(destination)))

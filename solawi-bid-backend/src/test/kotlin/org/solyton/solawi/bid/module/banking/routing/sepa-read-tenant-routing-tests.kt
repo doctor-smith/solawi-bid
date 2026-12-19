@@ -16,13 +16,19 @@ import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.joda.time.LocalDate
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.solyton.solawi.bid.Api
 import org.solyton.solawi.bid.module.application.application.useApplicationTestDatabase
 import org.solyton.solawi.bid.module.application.routing.*
 import org.solyton.solawi.bid.module.banking.data.api.SepaCollections
 import org.solyton.solawi.bid.module.banking.data.api.SepaMandates
 import org.solyton.solawi.bid.module.banking.data.api.SepaPaymentLinks
+import org.solyton.solawi.bid.module.banking.repository.createBankAccountAccessor
 import org.solyton.solawi.bid.module.banking.repository.createPayment
+import org.solyton.solawi.bid.module.banking.repository.readPaymentsByLegalEntity
+import org.solyton.solawi.bid.module.banking.repository.validatedPayment
+import org.solyton.solawi.bid.module.banking.schema.BankAccountEntity
 import org.solyton.solawi.bid.module.banking.schema.SepaPaymentEntity
 import org.solyton.solawi.bid.module.banking.schema.SepaPaymentLinkEntity
 import org.solyton.solawi.bid.module.banking.schema.SuccessorKind
@@ -74,6 +80,15 @@ class SepaReadTenantRoutingTests {
             val token = client.getTestToken(SOURCE_USER)
             val (providers, source, destination) = transaction(database) {
                 seedBanking().also {
+                    // Both debtor accounts are accessible, but only one creditor owns the requested links.
+                    createBankAccountAccessor(
+                        UUID.fromString(it.source.legalEntityId.value),
+                        assertNotNull(BankAccountEntity.findById(UUID.fromString(it.destination.debtorAccountId.value)))
+                    )
+                    createBankAccountAccessor(
+                        it.providers.source.organizationId,
+                        assertNotNull(BankAccountEntity.findById(UUID.fromString(it.destination.debtorAccountId.value)))
+                    )
                     seedPaymentLink(it.source)
                     seedPaymentLink(it.destination)
                 }
@@ -84,6 +99,31 @@ class SepaReadTenantRoutingTests {
             assertEquals(HttpStatusCode.Forbidden, forbidden.status)
             val own = client.fetchSepa(path, token, context, "legal_entity" to source.legalEntityId.value)
             assertEquals(listOf(source.paymentId), own.success<SepaPaymentLinks>().all.map { it.predecessorId })
+        }
+    }
+
+    @Api @Test
+    fun legacyAccountAccessAndProviderAccessReturnEachPaymentOnce() = runBlocking {
+        testApplication {
+            val database = useApplicationTestDatabase()
+            val token = client.getTestToken(SOURCE_USER)
+            val (providers, bank, _) = transaction(database) {
+                val fixture = seedBanking()
+                val source = fixture.source
+                val creditor = UUID.fromString(source.legalEntityId.value)
+                val account = assertNotNull(BankAccountEntity.findById(UUID.fromString(source.debtorAccountId.value)))
+                createBankAccountAccessor(creditor, account)
+                fixture
+            }
+            transaction(database) {
+                val payments = readPaymentsByLegalEntity(UUID.fromString(bank.legalEntityId.value))
+                assertEquals(listOf(bank.paymentId.value), payments.map { it.id.value.toString() }, "stored payments")
+                seedPaymentLink(bank)
+            }
+            val links = client.fetchSepa(
+                "payment-links/by-legal-entity", token, providers.source.contextId, "legal_entity" to bank.legalEntityId.value
+            ).success<SepaPaymentLinks>()
+            assertEquals(listOf(bank.paymentId), links.all.map { it.predecessorId }, "API links")
         }
     }
 
@@ -137,6 +177,35 @@ class SepaReadTenantRoutingTests {
             val destinationLinks = client.fetchSepa(path, destinationToken, providers.source.contextId).success<SepaPaymentLinks>()
             assertEquals(listOf(source.paymentId), sourceLinks.all.map { it.predecessorId })
             assertEquals(listOf(destination.paymentId), destinationLinks.all.map { it.predecessorId })
+        }
+    }
+
+    @Api @ParameterizedTest
+    @EnumSource(SuccessorKind::class)
+    fun legacyCrossCreditorSuccessorIsHiddenEvenForTheSameDebtor(linkKind: SuccessorKind) = runBlocking {
+        testApplication {
+            val database = useApplicationTestDatabase()
+            val token = client.getTestToken(SOURCE_USER)
+            val providers = transaction(database) {
+                val (providers, source, destination) = seedBanking()
+                val original = validatedPayment(UUID.fromString(source.paymentId.value))
+                val foreign = validatedPayment(UUID.fromString(destination.paymentId.value))
+                foreign.mandate.debtorBankAccount = original.mandate.debtorBankAccount
+                SepaPaymentLinkEntity.new {
+                    predecessor = original
+                    successor = foreign
+                    kind = linkKind
+                    createdBy = UUID_ZERO
+                }
+                assertEquals(null, original.retrySuccessor)
+                assertEquals(null, original.nextPeriodSuccessor)
+                assertEquals(null, original.mergeSuccessor)
+                providers
+            }
+            val links = client.fetchSepa(
+                "payment-links/personal", token, providers.source.contextId
+            ).success<SepaPaymentLinks>()
+            assertEquals(0, links.all.size)
         }
     }
 

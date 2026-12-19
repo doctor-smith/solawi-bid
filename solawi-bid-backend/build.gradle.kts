@@ -341,3 +341,12 @@ dependencyAnalyser {
         checkCyclesBeforeBuild = true
     }
 }
+
+// Preserve notices in both the regular JAR and the production fat JAR.
+tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
+    from(rootDir) {
+        include("LICENSE", "ATTRIBUTION.md", "COMPONENTS.md", "THIRD_PARTY_NOTICES.md")
+        include("LICENSES/*.txt", "third-party/licenses/*.txt")
+        into("META-INF/solawi-bid")
+    }
+}

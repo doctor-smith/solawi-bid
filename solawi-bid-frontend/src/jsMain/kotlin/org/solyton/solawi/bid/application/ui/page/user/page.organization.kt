@@ -31,7 +31,6 @@ import org.evoleq.uuid.NIL_UUID
 import org.jetbrains.compose.web.css.*
 import org.jetbrains.compose.web.dom.H3
 import org.jetbrains.compose.web.dom.Text
-import org.jetbrains.letsPlot.commons.intern.filterNotNullValues
 import org.solyton.solawi.bid.application.data.Application
 import org.solyton.solawi.bid.application.data.env.i18nEnvironment
 import org.solyton.solawi.bid.application.data.i18N
@@ -253,7 +252,7 @@ fun OrganizationPage(applicationStorage: Storage<Application>, organizationId: S
         val applicationContextMap: Source<Map<String, String>> = connectedApplications map {
             apps: List<App> -> apps.associateBy({ it.name }) {
                 (applicationManagementStorage  * organizationApplicationContextId(it.name, organizationId)).emit()
-            }.filterNotNullValues()
+            }.filterValues { it != null }.mapValues { requireNotNull(it.value) }
         }
 
         // Determine which applications are available to the organization

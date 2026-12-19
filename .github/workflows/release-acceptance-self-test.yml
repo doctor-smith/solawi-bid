@@ -1,0 +1,67 @@
+name: Release Acceptance self-test
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/CI.yml'
+      - '.github/actions/acceptance-clone/**'
+      - 'script/release/*.py'
+      - 'infrastructure/ansible/*-database.yml'
+      - 'infrastructure/ansible/deploy-application.yml'
+      - '.github/workflows/backup-database.yml'
+      - '.github/actions/release-acceptance/**'
+      - '.github/workflows/release-acceptance*.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: /usr/bin/python3 -B -m unittest discover -s script/release
+
+  config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        signed: ['true', 'false']
+    env:
+      INT_HANDOFF: ${{ matrix.signed }}
+      DATA_SOURCE: production-clone
+      CONFIG_ID: synthetic
+      SNAPSHOT_SHA: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate synthetic configuration
+        uses: ./.github/actions/release-acceptance
+        with:
+          source: production-clone
+          config_only: 'true'
+          snapshot_url: https://example.invalid/synthetic.sql
+          test_user: synthetic
+          test_password: synthetic
+      - name: Reject missing configuration
+        id: invalid
+        continue-on-error: true
+        uses: ./.github/actions/release-acceptance
+        env:
+          CONFIG_ID: ''
+          SNAPSHOT_SHA: ''
+          DATA_SOURCE: integration
+        with:
+          source: production-clone
+          config_only: 'true'
+          snapshot_url: https://example.invalid/synthetic.sql
+          test_user: synthetic
+          test_password: synthetic
+      - name: Require rejection and no release evidence
+        run: |
+          test "${{ steps.invalid.outcome }}" = failure
+          test ! -e report.json

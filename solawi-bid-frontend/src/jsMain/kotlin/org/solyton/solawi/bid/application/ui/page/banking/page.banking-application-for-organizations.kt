@@ -35,7 +35,6 @@ import org.evoleq.uuid.NIL_UUID
 import org.jetbrains.compose.web.css.*
 import org.jetbrains.compose.web.dom.H3
 import org.jetbrains.compose.web.dom.Text
-import org.jetbrains.letsPlot.commons.intern.filterNotNullValues
 import org.solyton.solawi.bid.application.data.Application
 import org.solyton.solawi.bid.application.data.context
 import org.solyton.solawi.bid.application.data.managedUsers
@@ -146,6 +145,11 @@ fun BankingApplicationForOrganizationsPage(storage: Storage<Application>, provid
     val texts = (bankingApplicationStorage * i18N * language * component(BankingLangComponent.BankingForOrganizationsPage))
 
     LaunchedEffect(providerId) {
+        if (legalEntity.read().partyId.value != providerId.value) {
+            (bankingApplicationStorage * sepaModule).write(SepaModule())
+            (bankingApplicationStorage * creditorIdentifier).write(null)
+            legalEntity.write(LegalEntity.default)
+        }
         launch {
             storage * userIso * userActions dispatch userQuery(
                 query("user") {
@@ -180,7 +184,7 @@ fun BankingApplicationForOrganizationsPage(storage: Storage<Application>, provid
     }
     LaunchedEffectOnSource(Read(legalEntity)) {
         val legalEntityId = legalEntity.read().legalEntityId
-        if(legalEntityId.value != NIL_UUID) {
+        if (legalEntityId.value != NIL_UUID && legalEntity.read().partyId.value == providerId.value) {
             launch {
                 bankingApplicationActions dispatch readFiscalYears(legalEntityId.value)
             }
@@ -267,12 +271,17 @@ fun BankingApplicationForOrganizationsPage(storage: Storage<Application>, provid
             deviceType
         )
 
-        SepaCollections(
-            bankingApplicationStorage,
-            providerId,
-            scope,
-            deviceType
-        )
+        val currentEntity = legalEntity.read()
+        if (currentEntity.partyId.value == providerId.value) {
+            key(currentEntity.legalEntityId) {
+                SepaCollections(
+                    bankingApplicationStorage,
+                    providerId,
+                    scope,
+                    deviceType
+                )
+            }
+        }
     }
     }
 }
@@ -649,7 +658,7 @@ fun CustomerBankAccounts(
     val bankAccountToUserMap: Source<Map<BankAccountId, ManagedUser?>> = bankingApplicationStorage * bankAccounts * Reader{ bankAccounts: List<BankAccount> ->
         bankAccounts.associateBy<BankAccount, BankAccountId, ManagedUser?>({it.bankAccountId}) {
             (managedUsers * FirstOrNull<ManagedUser> { user: ManagedUser -> user.id == it.userId.value }).emit()
-        }.filterNotNullValues()
+        }.filterValues { it != null }.mapValues { requireNotNull(it.value) }
     }
     val customerBankAccountCandidates = managedUsers * Filter { customerBankAccounts.read().none { customer -> customer.userId.value == it.id } }
 
@@ -1110,7 +1119,7 @@ fun SepaCollections(
     val collectionToBankAccountMap = sepaCollections * Reader<List<SepaCollection>, Map<SepaCollectionId, BankAccount>> {
             collections: List<SepaCollection> -> collections.associateBy({it.sepaCollectionId}) {
         (creditorBankAccounts * FirstOrNull { bankAccount -> bankAccount.bankAccountId == it.creditorBankAccountId }).emit()
-    }.filterNotNullValues()
+    }.filterValues { it != null }.mapValues { requireNotNull(it.value) }
     }
     val sepaMandates = sepaModule * sepaMandates
     val sepaPaymentLinks = sepaModule * sepaPaymentLinks

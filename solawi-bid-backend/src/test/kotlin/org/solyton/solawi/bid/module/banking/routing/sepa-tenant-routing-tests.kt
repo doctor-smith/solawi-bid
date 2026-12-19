@@ -154,6 +154,32 @@ class SepaTenantRoutingTests {
         }
     }
 
+    @Api @Test
+    fun managerOfBothOrganizationsCanLinkPaymentsWithinEachCreditor() = runBlocking {
+        testApplication {
+            val database = useApplicationTestDatabase()
+            val token = client.getTestToken(SOURCE_USER)
+            val (providers, source, destination) = transaction(database) {
+                seedBanking().also { it.providers.destination.grantTo(it.providers.sourceUserId) }
+            }
+            for ((provider, bank) in listOf(providers.source to source, providers.destination to destination)) {
+                val request = CreateAdHocSepaPayment(
+                    bank.mandateId, bank.collectionId, 18.0, executionDate, ApiPaymentStatus.CREATED, bank.paymentId
+                )
+                val response = client.postSepa("payments/create-ad-hoc", token, provider, request)
+                assertEquals(HttpStatusCode.OK, response.status)
+                transaction(database) {
+                    val link = SepaPaymentLinkEntity.all().single {
+                        it.predecessor.id.value.toString() == bank.paymentId.value
+                    }
+                    assertEquals(bank.mandateId.value, link.successor.mandate.id.value.toString())
+                    assertEquals(bank.collectionId.value, link.successor.collection.id.value.toString())
+                    assertEquals(18.0, link.successor.amount)
+                }
+            }
+        }
+    }
+
     private suspend inline fun <reified T> HttpClient.postSepa(path: String, token: String, provider: Provider, data: T) =
         post("banking/sepa/$path") {
             bearerAuth(token)

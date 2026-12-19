@@ -9,9 +9,9 @@ import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.selectAll
 import org.solyton.solawi.bid.module.auditable.markModifiedBy
-import org.solyton.solawi.bid.module.banking.repository.updateSepaMandateDataMappingAmounts
 import org.solyton.solawi.bid.module.banking.repository.validatedFiscalYear
 import org.solyton.solawi.bid.module.banking.schema.FiscalYearEntity
+import org.solyton.solawi.bid.module.banking.service.updateSepaReferenceAmount
 import org.solyton.solawi.bid.module.distribution.repository.validatedDistributionPoint
 import org.solyton.solawi.bid.module.shares.data.internal.ShareStatus
 import org.solyton.solawi.bid.module.shares.exception.ShareException
@@ -381,9 +381,10 @@ fun Transaction.updateShareSubscription(
     )) shareSubscription.markModifiedBy(modifier)
 
     if(totalAmountChanged && pricePerShare != null) {
-        updateSepaMandateDataMappingAmounts(
+        updateSepaReferenceAmount(
             modifier,
-            mapOf(shareSubscription.id.value to pricePerShare * shareSubscription.numberOfShares)
+            shareSubscription.id.value,
+            pricePerShare * shareSubscription.numberOfShares
         )
     }
 

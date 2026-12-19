@@ -75,9 +75,22 @@ COPY --from=build /build/solawi-bid-backend/build/resources/main/application.env
 COPY --from=build /build/solawi-bid-backend/build/libs/*-all.jar /app/server.jar
 COPY --from=build /build/solawi-bid-backend/build/jdbc-driver/*.jar /app/lib/
 COPY third-party/licenses/MariaDB-Connector-J-LGPL-2.1.txt /app/licenses/
+COPY --from=build /build/solawi-bid-backend/build/resources/main/META-INF/solawi-bid/ /app/licenses/solawi-bid/
 
-RUN printf '{"commit":"%s","version":"%s"}\n' \
-    "$GIT_SHA" "$APPLICATION_VERSION" \
-    > /app/version.json
+# Keep the image revision immutable. A promoted image gets its tag at startup.
+RUN printf '%s\n' "$GIT_SHA" > /etc/solyton-commit && \
+    printf '%s\n' "$APPLICATION_VERSION" > /etc/solyton-build-version
 
-ENTRYPOINT ["java","-cp","/app/server.jar:/app/lib/*","org.solyton.solawi.bid.MainKt", "-config=/app/application.conf"]
+COPY --chmod=755 <<'VERSION_SCRIPT' /usr/local/bin/with-version
+#!/bin/sh
+set -eu
+commit=$(cat /etc/solyton-commit)
+version=${APPLICATION_VERSION:-$(cat /etc/solyton-build-version)}
+case "$version" in
+    ''|*[!A-Za-z0-9._+-]*) echo "Invalid application version" >&2; exit 1 ;;
+esac
+printf '{"commit":"%s","version":"%s"}\n' "$commit" "$version" > /app/version.json
+exec "$@"
+VERSION_SCRIPT
+
+ENTRYPOINT ["/usr/local/bin/with-version", "java","-cp","/app/server.jar:/app/lib/*","org.solyton.solawi.bid.MainKt", "-config=/app/application.conf"]

@@ -13,6 +13,27 @@
     max_backend_replicas: 10
     deployment_id: "{{ lookup('pipe', 'date +%s') }}"
   tasks:
+    - name: Confirm the accepted backup is still current before touching Production
+      when: environment_letter == 'P'
+      block:
+        - name: Check protected receipt availability
+          ansible.builtin.stat:
+            path: /var/solawi-bid/P/database/acceptance-backup.json
+            follow: false
+          register: acceptance_receipt
+        - name: Read the current P backup ID
+          when: acceptance_receipt.stat.exists
+          no_log: true
+          ansible.builtin.slurp:
+            src: /var/solawi-bid/P/database/acceptance-backup.json
+          register: current_receipt
+        - name: Block stale or missing acceptance
+          ansible.builtin.assert:
+            that:
+              - lookup('env', 'RELEASE_BACKUP_ID') | length > 0
+              - lookup('env', 'RELEASE_BACKUP_ID') == ((current_receipt.content | b64decode | from_json).backupId if acceptance_receipt.stat.exists else 'absent')
+              - (lookup('pipe', 'date +%s') | int) < (lookup('env', 'ACCEPTANCE_EXPIRES') | int)
+            fail_msg: Acceptance expired or the P backup changed. Run the full acceptance CI again.
 
     # ---------------------------
     # GitHub Login
@@ -26,7 +47,7 @@
       when: ghcr_pat | length > 0 and ghcr_user is defined and ghcr_user | length > 0
 
     # ---------------------------
-    # Pre-deployment Backup
+    # Keep D and P backups. Q needs only the directory for its bind mount.
     # ---------------------------
     - name: Ensure backups directory exists
       file:
@@ -37,6 +58,7 @@
         mode: '0755'
 
     - name: Pre-deployment backup of solawi-bid database only
+      when: environment_letter != 'Q'
       community.docker.docker_container_exec:
         container: "solawi-bid_database_{{ environment_letter }}"
         command: >
@@ -55,7 +77,7 @@
       until: system_backup.rc == 0
       retries: 5
       delay: 10
-      when: backup_system_db | default(false)
+      when: environment_letter != 'Q' and (backup_system_db | default(false) | bool)
 
     # ---------------------------
     # DB Setup

@@ -65,8 +65,6 @@ kotlin {
                 // kotlin coroutines
                 implementation(libs.kotlinx.coroutines.core)
 
-                implementation("org.jetbrains.lets-plot:lets-plot-kotlin-js:4.10.0")
-
                 // ktor client
                 implementation(libs.ktor.client.core)
                 implementation(libs.ktor.client.js)
@@ -308,6 +306,11 @@ tasks.withType<Copy>().configureEach {
 tasks.named<Copy>("jsBrowserDistribution") {
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
 
+    from(rootDir) {
+        include("LICENSE", "ATTRIBUTION.md", "COMPONENTS.md", "THIRD_PARTY_NOTICES.md")
+        include("LICENSES/*.txt", "third-party/licenses/*.txt")
+        into("licenses")
+    }
     from("src/main/resources") {
         include("config.json.template", "config.json")
     }

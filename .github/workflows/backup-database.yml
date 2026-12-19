@@ -1,4 +1,8 @@
 name: Backup Database
+run-name: Database backup (${{ inputs.environment || 'P' }})
+concurrency:
+  group: backup-${{ inputs.environment || 'P' }}
+  cancel-in-progress: false
 
 on:
   workflow_dispatch:
