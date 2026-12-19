@@ -20,6 +20,9 @@ object Auctions: AuditableUUIDTable("auctions") {
     val date = date("date")
     val typeId = reference("type_id", AuctionTypes)
     val contextId = reference("context_id", ContextsTable)
+
+    // Null for standalone auctions, false once subscribed bidders have been imported.
+    val shareResultsExported = bool("share_results_exported").nullable()
 }
 
 
@@ -34,6 +37,7 @@ class Auction(id: EntityID<UUID>) : UUIDEntity(id), AuditableEntity<UUID> {
     var bidders: SizedIterable<Bidder> by Bidder via AuctionBidders
     val bidRounds: SizedIterable<BidRound> by BidRound referrersOn BidRounds.auction
     var context by ContextEntity referencedOn Auctions.contextId
+    var shareResultsExported by Auctions.shareResultsExported
 
     override var createdAt: DateTime by Auctions.createdAt
     override var createdBy: UUID by Auctions.createdBy

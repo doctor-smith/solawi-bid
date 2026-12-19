@@ -27,6 +27,9 @@ sealed class BidRoundException(override val message: String) : Exception(message
     }
     data class NoSuchAuctionType(val type: String) : BidRoundException("No such auction type: '$type'")
 
+    data class InvalidShareAuction(val reason: String) : BidRoundException(reason)
+    data object AmbiguousBidder : BidRoundException("Multiple subscriptions match this bidder. Select a bidder ID.")
+
     data class IllegalNumberOfParts(val value: Int): BidRoundException("Illegal number of parts: $value")
 
     data object NoSuchAcceptedRound: BidRoundException("AcceptedRound not found") {

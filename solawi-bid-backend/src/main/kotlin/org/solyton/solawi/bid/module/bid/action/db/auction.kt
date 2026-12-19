@@ -258,8 +258,7 @@ val ConfigureAuction = KlAction<Result< Contextual<ConfigureAuction>>, Result<Ap
 
 fun Transaction.configureAuction(auction: ConfigureAuction): ApiAuction {
     val auctionId = UUID.fromString(auction.id)
-    val auctionEntity = AuctionEntity.findById(auctionId)?:
-        throw BidRoundException.NoSuchAuction
+    val auctionEntity = lockAuction(auctionId)
 
     validateAuctionNotAccepted(auctionId)
 
@@ -269,6 +268,9 @@ fun Transaction.configureAuction(auction: ConfigureAuction): ApiAuction {
         ?: throw ContextException.NoSuchContext(auction.contextId)
 
     if(newContext.id != auctionEntity.context.id) {
+        if (auctionEntity.shareResultsExported != null) {
+            throw BidRoundException.InvalidShareAuction("Cannot move an auction with integrated share bidders")
+        }
         // switch organization auction
         val organization = OrganizationEntity.find { OrganizationsTable.contextId eq newContext.id }.firstOrNull()
             ?: throw OrganizationException.NoSuchOrganization("contextId = ${newContext.id}")

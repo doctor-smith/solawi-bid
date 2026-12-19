@@ -1,6 +1,7 @@
 [versions]
 android = "8.4.0"
 benasher-uuid = "0.6.0"
+bees-n-drones = "0.1.0-alpha.1"
 cdimascio-dotenv-kotlin =  "6.4.1"
 compose = "1.8.0"
 detekt = "1.23.8"
@@ -89,6 +90,7 @@ slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "sl4j"}
 android = { id = "com.android.library", version.ref = "android" }
 evoleq-api-doc = { id = "org.evoleq.api-doc" }
 evoleq-architecture-dependency = {id = "org.evoleq.architecture.dependency" }
+evoleq-bees-n-drones = { id = "org.evoleq.bees.n.drones", version.ref = "bees-n-drones" }
 evoleq-math-cat-gradle-optics-manual = {id = "org.evoleq.math.cat.gradle.optics.manual"}
 evoleq-exposedx-migrations = { id = "org.evoleq.exposedx.migrations" }
 evoleq-fp-axioms = { id = "org.evoleq.fp-axioms-plugin", version.ref = "fpAxioms" }

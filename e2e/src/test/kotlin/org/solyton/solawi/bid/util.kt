@@ -71,13 +71,15 @@ fun Page.clickOn(testId: String) = getByDataId(testId).apply {
  * whole page. Call this after navigating/clicking and before the next interaction to wait until
  * the overlay is gone, the same way a real user would wait for the page to finish loading.
  */
-fun Page.waitForLoadingToFinish() {
+fun Page.waitForLoadingToFinish(timeoutMs: Double = 30_000.0) {
     val loadingSpinner = locator("div.loading-page")
-    assertThat(loadingSpinner).not().isVisible(LocatorAssertions.IsVisibleOptions())
+    assertThat(loadingSpinner).not().isVisible(
+        LocatorAssertions.IsVisibleOptions().setTimeout(timeoutMs)
+    )
 }
 
-fun TestUserContext.waitForLoadingToFinish() {
-    page.waitForLoadingToFinish()
+fun TestUserContext.waitForLoadingToFinish(timeoutMs: Double = 30_000.0) {
+    page.waitForLoadingToFinish(timeoutMs)
 }
 
 fun Page.inputText(selector: String, value: String): Page = apply{

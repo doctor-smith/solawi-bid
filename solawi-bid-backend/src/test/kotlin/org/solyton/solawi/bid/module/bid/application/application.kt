@@ -7,6 +7,7 @@ import io.ktor.server.routing.*
 import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.transactions.transaction
+import org.solyton.solawi.bid.application.data.db.migrations.Migration1787903260875
 import org.solyton.solawi.bid.application.environment.setupEnvironment
 import org.solyton.solawi.bid.application.pipeline.*
 import org.solyton.solawi.bid.module.application.routing.application
@@ -21,7 +22,9 @@ import org.solyton.solawi.bid.module.user.schema.*
 
 fun Application.bidTest() {
     val environment = setupEnvironment()
-    installDatabase(environment, bidRoutingMigrations)
+    installDatabase(environment, ArrayList(bidRoutingMigrations).apply {
+        add { Migration1787903260875(this) }
+    })
     installDatabase(environment, authenticationMigrations)
     installAuthentication(environment.jwt)
     installSerializers()

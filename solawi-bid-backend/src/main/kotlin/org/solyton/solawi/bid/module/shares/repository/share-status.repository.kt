@@ -12,6 +12,7 @@ import org.solyton.solawi.bid.module.banking.repository.syncSepaPaymentTemplate
 import org.solyton.solawi.bid.module.banking.repository.validatedFiscalYear
 import org.solyton.solawi.bid.module.banking.schema.SepaMandateDataMapping
 import org.solyton.solawi.bid.module.banking.schema.SepaMandateDataMappings
+import org.solyton.solawi.bid.module.permission.PermissionException
 import org.solyton.solawi.bid.module.shares.data.internal.ChangeReason
 import org.solyton.solawi.bid.module.shares.data.internal.ChangedBy
 import org.solyton.solawi.bid.module.shares.data.internal.ShareStatus
@@ -60,6 +61,7 @@ fun Transaction.statusEntity(status: ShareStatus): ShareStatusEntity = ShareStat
  * @param changedBy The entity that triggered the change (USER, PROVIDER, SYSTEM).
  * @param modifier Optional UUID of an entity modifying the state.
  * @param comment Optional comment providing additional context for the state change.
+ * @param providerId When supplied, restricts this transition and any rollover companion to this provider.
  * @return The updated share subscription entity representing the new state.
  * @throws ShareStatusException.ForbiddenChangeReason if the reason for the transition is forbidden.
  * @throws ShareException.NoSuchShareSubscription if the share subscription with the given ID does not exist.
@@ -71,13 +73,18 @@ fun Transaction.next(
     reason: ChangeReason,
     changedBy: ChangedBy,
     modifier: UUID?,
-    comment: String?
+    comment: String?,
+    providerId: UUID? = null
 ): ShareSubscriptionEntity {
     if(reason == ChangeReason.ROLLOVER || reason == ChangeReason.INITIAL_CREATION)
         throw ShareStatusException.ForbiddenChangeReason(reason)
 
     val shareSubscription = ShareSubscriptionEntity.findById(shareSubscriptionId)
         ?: throw ShareException.NoSuchShareSubscription(shareSubscriptionId.toString())
+
+    if (providerId != null && shareSubscription.shareOffer.shareType.providerId != providerId) {
+        throw PermissionException.AccessDenied
+    }
 
     val currentStatusEntity = shareSubscription.status
     val currentStatus = ShareStatus.from(currentStatusEntity.name)
@@ -133,7 +140,8 @@ fun Transaction.next(
             ChangeReason.ROLLED_OVER,
             changedBy,
             modifier,
-            "state moved automatically during rollover"
+            "state moved automatically during rollover",
+            providerId
         )
         // track companion
         shareSubscription.pendingRolloverCompanion = rollingOverCompanion

@@ -55,12 +55,22 @@ class CreateOrganizationWorkflow(
 
         input.appsToBook.forEach { app ->
             if (app.roles.isNotEmpty()) {
-                organizationManagementPage.grantPermissions(
+                val grantedPermissions = organizationManagementPage.grantPermissions(
                     input.organizationName,
                     app.name,
                     user.username.value,
                     app.roles.toList()
                 )
+                val grantedRoles = grantedPermissions.context.roles.map { it.name }.toSet()
+                check(grantedRoles.containsAll(app.roles)) {
+                    "${app.name} role grant did not return all requested roles: requested=${app.roles}, granted=$grantedRoles"
+                }
+                if (app.name == "AUCTIONS") {
+                    val grantedRights = grantedPermissions.context.roles.flatMap { it.rights }.map { it.name }.toSet()
+                    check("EXPORT_RESULTS" in grantedRights) {
+                        "AUCTIONS role grant did not return the EXPORT_RESULTS right"
+                    }
+                }
             }
         }
 

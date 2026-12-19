@@ -216,11 +216,13 @@ class BankingPage(private val page: Page) {
         bic: String
     ): ApiBankAccount = with(CustomerBankAccountsManagement()){
         open()
+        page.waitForLoadingToFinish()
 
         page.clickOn("banking.page.customer-bank-accounts.create-button")
 
         val modal = page.getByDataId("banking.upsert-bank-account.modal")
         PlaywrightAssertions.assertThat(modal).isVisible()
+        page.waitForLoadingToFinish()
 
         val form = "banking.bank-account.upsert-with-user-search.form"
         val search = modal.getByDataId("$form.search-input")
