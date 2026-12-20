@@ -121,8 +121,10 @@
         restart_policy: always
         cpus: "{{ database_cpu | float }}"
         memory: "{{ database_mem }}"
-        ports:
-          - "3306"
+        published_ports: []
+        publish_all_ports: false
+        comparisons:
+          published_ports: strict
         volumes:
           - "/var/solawi-bid/{{ environment_letter }}/database/data:/var/lib/mysql"
           - "/var/solawi-bid/{{ environment_letter }}/database/setup.sql:/docker-entrypoint-initdb.d/setup.sql"
