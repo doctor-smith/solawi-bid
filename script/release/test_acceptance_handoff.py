@@ -26,8 +26,8 @@ class AcceptanceHandoff(unittest.TestCase):
     def test_explicit_caller_contract(self):
         caller = load("workflows/CI.yml")["jobs"]["release-acceptance"]
         main = "github.ref == 'refs/heads/main'"
-        signed = main + " && vars.INT_HANDOFF_ENABLED == 'true'"
         hotfix = "startsWith(github.ref, 'refs/heads/hotfix/')"
+        signed = f"({main} || {hotfix}) && vars.INT_HANDOFF_ENABLED == 'true'"
         self.assertEqual(caller["with"]["source"], "production-clone")
         guards = {
             "RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER": signed,
@@ -130,3 +130,4 @@ class DeploymentOrder(unittest.TestCase):
         self.assertIn("environment_letter == 'P'", play['tasks'][-1]['when'])
         self.assertIn('acceptance-backup.json', str(play['tasks'][-1]))
         self.assertIn('RELEASE_BACKUP_ID', str(load('../infrastructure/ansible/deploy-application.yml')[0]['tasks'][0]))
+
