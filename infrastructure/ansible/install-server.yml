@@ -24,6 +24,7 @@
       community.docker.docker_container:
         name: traefik
         image: traefik:v3.6
+        restart_policy: always
         pull: true
         networks:
           - name: reverse-proxy
