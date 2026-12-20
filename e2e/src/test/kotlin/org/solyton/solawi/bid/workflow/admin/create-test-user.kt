@@ -38,7 +38,7 @@ class CreateTestUserWorkflow(
             if (onboarding.isRequired()) {
                 onboarding.assertRequired()
                 onboarding.openProfile()
-                val profile = PersonalDataPage(page).createProfile(
+                val profile = PersonalDataPage(page).saveProfile(
                     title = null,
                     firstname = Firstname("E2E"),
                     lastname = Lastname("Administrator"),
@@ -51,7 +51,8 @@ class CreateTestUserWorkflow(
                     postalCode = "12345",
                     city = "Test City",
                     countryCode = "DE",
-                    stateOrProvince = "DE-BW"
+                    stateOrProvince = "DE-BW",
+                    completeExisting = true
                 )
                 check(profile.isComplete()) { "Administrator profile is incomplete" }
                 onboarding.openDashboard()

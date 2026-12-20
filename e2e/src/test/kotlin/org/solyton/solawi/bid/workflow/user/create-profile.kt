@@ -45,7 +45,7 @@ class CreateProfileWorkflow(
         }
         waitForLoadingToFinish()
 
-        val profile = personalDataPage.createProfile(
+        val profile = personalDataPage.saveProfile(
             input.title,
             input.firstname,
             input.lastname,

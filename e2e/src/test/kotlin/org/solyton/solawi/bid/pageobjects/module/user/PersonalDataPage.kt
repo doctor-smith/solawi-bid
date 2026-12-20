@@ -1,10 +1,12 @@
 package org.solyton.solawi.bid.pageobjects.module.user
 
+import com.microsoft.playwright.Locator
 import com.microsoft.playwright.Page
 import com.microsoft.playwright.assertions.PlaywrightAssertions
 import org.solyton.solawi.bid.*
 import org.solyton.solawi.bid.application.api.solawiApi
 import org.solyton.solawi.bid.module.user.data.api.userprofile.CreateUserProfile
+import org.solyton.solawi.bid.module.user.data.api.userprofile.UpdateUserProfile
 import org.solyton.solawi.bid.module.user.data.api.userprofile.UserProfile
 import org.solyton.solawi.bid.module.user.data.api.userprofile.isComplete
 import org.solyton.solawi.bid.module.values.Firstname
@@ -13,7 +15,7 @@ import org.solyton.solawi.bid.module.values.PhoneNumber
 
 /**
  * Page object for the current user's personal-data page (`/app/private/data`), covering
- * creation of a personal user profile (name, contact data, address).
+ * creation and completion of a personal user profile (name, contact data, address).
  */
 class PersonalDataPage(private val page: Page) : TestPage(page, "app/private/data") {
 
@@ -23,15 +25,18 @@ class PersonalDataPage(private val page: Page) : TestPage(page, "app/private/dat
         page.waitForLoadingToFinish()
     }
 
-    fun requireMissingProfile() {
+    private fun openProfileForm(completeExisting: Boolean): Boolean {
         val create = page.getByDataId("private-data.page.profile.create")
         val edit = page.getByDataId("private-data.page.profile.edit")
         PlaywrightAssertions.assertThat(create.or(edit).first()).isVisible()
-        check(!edit.isVisible) { "An incomplete profile already exists; refusing to overwrite it" }
+        val editing = edit.isVisible
+        check(!editing || completeExisting) { "Expected a new profile, but one already exists" }
+        if (editing) edit.click() else create.click()
+        return editing
     }
 
     @Suppress("LongParameterList")
-    fun createProfile(
+    fun saveProfile(
         title: String?,
         firstname: Firstname,
         lastname: Lastname,
@@ -44,53 +49,48 @@ class PersonalDataPage(private val page: Page) : TestPage(page, "app/private/dat
         postalCode: String,
         city: String,
         countryCode: String,
-        stateOrProvince: String
+        stateOrProvince: String,
+        completeExisting: Boolean = false
     ): UserProfile {
-        // assumes user to be on the personal data page
-        requireMissingProfile()
-        page.clickOn("private-data.page.profile.create")
-
+        val editing = openProfileForm(completeExisting)
         val modal = page.getByDataId("upsert-user-profile.modal")
         PlaywrightAssertions.assertThat(modal).isVisible()
 
-        title?.let {
-            page.getByDataId("user-profile.form.title-input").fill(title)
+        fun fillRequired(field: String, value: String) {
+            val input = modal.getByDataId("user-profile.form.$field-input")
+            if (!editing || input.inputValue().isBlank()) input.fill(value)
         }
-        page.getByDataId("user-profile.form.firstname-input").fill(firstname.value)
-        page.getByDataId("user-profile.form.lastname-input").fill(lastname.value)
+
+        title?.let {
+            modal.getByDataId("user-profile.form.title-input").fill(title)
+        }
+        fillRequired("firstname", firstname.value)
+        fillRequired("lastname", lastname.value)
         phoneNumber?.value?.let {
-            page.getByDataId("user-profile.form.phone-number-input").fill(it)
+            modal.getByDataId("user-profile.form.phone-number-input").fill(it)
         }
         mobileNumber?.value?.let {
-            page.getByDataId("user-profile.form.cell-phone-number-input").fill(it)
+            modal.getByDataId("user-profile.form.cell-phone-number-input").fill(it)
         }
 
         // address data
-        page.getByDataId("user-profile.form.address.recipient-name-input").fill(recipientName)
-        organizationName?.let { page.getByDataId("user-profile.form.address.organization-name-input").fill(it) }
-        page.getByDataId("user-profile.form.address.address-line-1-input").fill(addressLine1)
+        fillRequired("address.recipient-name", recipientName)
+        organizationName?.let { modal.getByDataId("user-profile.form.address.organization-name-input").fill(it) }
+        fillRequired("address.address-line-1", addressLine1)
         addressLine2?.let {
-            page.getByDataId("user-profile.form.address.address-line-2-input").fill(it)
+            modal.getByDataId("user-profile.form.address.address-line-2-input").fill(it)
         }
-        page.getByDataId("user-profile.form.address.city-input").fill(city)
-        page.getByDataId("user-profile.form.address.postal-code-input").fill(postalCode)
+        fillRequired("address.city", city)
+        fillRequired("address.postal-code", postalCode)
 
-        /*
-        Need solution:
-        Needs to click on translation of country code and state or province to current user language
+        if (editing) completeAddressRegion(modal, countryCode, stateOrProvince)
 
-        page.clickOn("user-profile.form.address.country-code-input")
-        page.clickOn("user-profile.form.address.country-code-input.option.$countryCode")
-        page.clickOn("user-profile.form.address.state-or-province-input")
-        page.clickOn("user-profile.form.address.state-or-province-input.option.$stateOrProvince")
-         */
-
-        val submitButton = page.getByDataId("upsert-user-profile.modal.submit-button")
+        val submitButton = modal.getByDataId("upsert-user-profile.modal.submit-button")
         PlaywrightAssertions.assertThat(submitButton).isEnabled()
 
         val response = page.waitForApi(
             api = solawiApi,
-            keyOfEndpoint = CreateUserProfile::class
+            keyOfEndpoint = if (editing) UpdateUserProfile::class else CreateUserProfile::class
         ) {
             submitButton.click()
         }
@@ -98,8 +98,27 @@ class PersonalDataPage(private val page: Page) : TestPage(page, "app/private/dat
         PlaywrightAssertions.assertThat(modal).not().isVisible()
 
         val userProfile = response.decodeBodyTo<UserProfile>()
-        check(userProfile.isComplete()) { "Created personal profile is incomplete" }
+        check(userProfile.isComplete()) { "Saved personal profile is incomplete" }
         PlaywrightAssertions.assertThat(page.getByDataId("private-data.page.profile.edit")).isVisible()
         return userProfile
+    }
+
+    private fun completeAddressRegion(modal: Locator, countryCode: String, stateOrProvince: String) {
+        // Dropdown option IDs contain translated labels. Preserve existing selections.
+        val countryId = "user-profile.form.address.country-code-input"
+        val country = modal.getByDataId(countryId)
+        if (country.innerText().contains("Select ...")) {
+            check(countryCode == "DE") { "Unsupported fallback country: $countryCode" }
+            country.click()
+            modal.getByDataId("$countryId.option.Deutschland")
+                .or(modal.getByDataId("$countryId.option.Germany")).click()
+        }
+        val stateId = "user-profile.form.address.state-or-province-input"
+        val state = modal.getByDataId(stateId)
+        if (state.innerText().contains("Select ...")) {
+            check(stateOrProvince == "DE-BW") { "Unsupported fallback state: $stateOrProvince" }
+            state.click()
+            modal.getByDataId("$stateId.option.Baden-Württemberg").click()
+        }
     }
 }
