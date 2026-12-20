@@ -109,7 +109,7 @@ def download(folder, host, run, attempt):
 def fetch():
     os.umask(0o077)
     env = os.environ
-    require(env["GITHUB_REF"] == "refs/heads/main" and env["DATA_SOURCE"] == "production-clone")
+    require((env["GITHUB_REF"] == "refs/heads/main" or re.fullmatch(r"refs/heads/hotfix/SMA-[1-9][0-9]*-v[0-9]+(?:\.[0-9]+){2,3}", env["GITHUB_REF"])) and env["DATA_SOURCE"] == "production-clone")
     host = env["Q_HOST"]
     require(re.fullmatch("[A-Za-z0-9][A-Za-z0-9.-]*", host))
     with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as tmp:
@@ -189,3 +189,4 @@ if __name__ == "__main__":
                 login_sql(Path(sys.argv[1]))
     except SnapshotError as error:
         sys.exit(f"INT handoff rejected: {error}")
+
