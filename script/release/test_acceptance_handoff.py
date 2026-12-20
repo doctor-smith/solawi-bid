@@ -41,6 +41,21 @@ class AcceptanceHandoff(unittest.TestCase):
             for key, guard in guards.items()
         })
 
+    def test_hotfix_and_main_use_separate_export_policy(self):
+        for step in steps:
+            policy = step.get("env", {}).get("PROD_EXPORT_POLICY_SHA")
+            if policy:
+                self.assertIn("vars.HOTFIX_PROD_EXPORT_POLICY_SHA", policy)
+                self.assertIn("vars.PROD_EXPORT_POLICY_SHA", policy)
+        jobs = load("workflows/CI.yml")["jobs"]
+        for name in ("publish-images", "deploy"):
+            matches = [step["env"]["PROD_EXPORT_POLICY_SHA"]
+                       for step in jobs[name]["steps"]
+                       if "PROD_EXPORT_POLICY_SHA" in step.get("env", {})]
+            self.assertEqual(len(matches), 1)
+            self.assertIn("vars.HOTFIX_PROD_EXPORT_POLICY_SHA", matches[0])
+            self.assertIn("vars.PROD_EXPORT_POLICY_SHA", matches[0])
+
     def test_password_reaches_clone_and_suite(self):
         inputs = next(s["with"] for s in steps if s.get("uses") == "./.github/actions/release-acceptance")
         self.assertEqual(inputs["test_password"],
