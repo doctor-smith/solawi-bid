@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler
 
@@ -34,13 +35,27 @@ def request(env, phase):
                 proof=proof, images=images, evidence=env['EVIDENCE'], phase=phase)
 
 
+def wait_for_response(path):
+    # The independent Ops worker observes the running job asynchronously.
+    opener = build_opener(NoRedirect)
+    deadline = time.monotonic() + 90
+    while True:
+        try:
+            return opener.open(path, timeout=10)
+        except HTTPError as exc:
+            exc.close()
+            if exc.code != 404 or time.monotonic() + 3 >= deadline:
+                raise
+            time.sleep(3)
+
+
 def fetch(env, req):
     endpoint = env['OPS_DECISION_URL']
     url = urlsplit(endpoint)
     require(url.scheme == 'https' and url.hostname and not url.username
             and not url.query and not url.fragment, 'Invalid Ops URL')
     path = endpoint.rstrip('/') + '/' + req['execution'] + '/' + req['phase'] + '.json'
-    with build_opener(NoRedirect).open(path, timeout=10) as response:
+    with wait_for_response(path) as response:
         raw = response.read(65537)
         require(response.status == 200 and len(raw) <= 65536, 'Missing Ops decision')
     envelope = json.loads(raw)

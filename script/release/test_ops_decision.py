@@ -44,3 +44,25 @@ class OpsDecisionTests(unittest.TestCase):
         self.assertEqual(steps[i-1]["if"],"github.ref_type == 'tag'")
         self.assertTrue(steps[i-1]["run"].strip().endswith("python3 script/release/ops_decision.py final"))
         self.assertEqual(steps[i-1]["env"]["REVIEW_JOB"],"${{ needs.hotfix-review.result }}")
+
+
+class DeliveryTests(unittest.TestCase):
+    def test_wait_only_for_not_yet_published(self):
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+        from ops_decision import wait_for_response
+        def error(code):
+            return HTTPError("https://example.invalid", code, "", {}, None)
+        with patch("ops_decision.build_opener") as build, patch("ops_decision.time.sleep") as sleep:
+            get = build.return_value.open
+            get.side_effect = [error(404), "ready"]
+            self.assertEqual(wait_for_response("url"), "ready")
+            sleep.assert_called_once_with(3)
+            get.side_effect = error(403)
+            with self.assertRaises(HTTPError):
+                wait_for_response("url")
+            get.side_effect = error(404)
+            with patch("ops_decision.time.monotonic", side_effect=[0, 90]):
+                with self.assertRaises(HTTPError):
+                    wait_for_response("url")
+            self.assertEqual(sleep.call_count, 1)
