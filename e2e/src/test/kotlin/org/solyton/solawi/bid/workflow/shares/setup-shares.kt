@@ -2,6 +2,7 @@ package org.solyton.solawi.bid.workflow.shares
 
 import org.solyton.solawi.bid.TestUserContext
 import org.solyton.solawi.bid.TestWorkflow
+import org.solyton.solawi.bid.module.banking.data.api.ApiSepaCollection
 import org.solyton.solawi.bid.module.shares.data.api.ApiShareOffer
 import org.solyton.solawi.bid.module.shares.data.api.ShareType
 import org.solyton.solawi.bid.navigateToOrganizationApplicationPage
@@ -34,7 +35,8 @@ data class SetupSharesInput(
 
 data class SharesSetupResult(
     val shareType: ShareType,
-    val offers: List<ApiShareOffer>
+    val offers: List<ApiShareOffer>,
+    val collections: List<ApiSepaCollection>
 )
 
 class SetupSharesWorkflow(
@@ -51,6 +53,7 @@ class SetupSharesWorkflow(
 
         val shareType = sharesPage.createShareType(input.shareTypeName, input.shareTypeKey, input.shareTypeDescription)
 
+        val collections = mutableListOf<ApiSepaCollection>()
         val offers = input.offers.map { offerConfig ->
             val offer = sharesPage.createShareOffer(
                 offerConfig.fiscalYearKey,
@@ -61,7 +64,7 @@ class SetupSharesWorkflow(
             waitForLoadingToFinish()
 
             offerConfig.sepaCollectionConfig?.let { sepa ->
-                sharesPage.attachSepaCollectionToOffer(
+                collections += sharesPage.attachSepaCollectionToOffer(
                     shareOffer = offer,
                     creditorAccountHolder = input.organizationName,
                     creditorAccountDescription = sepa.creditorAccountDescription,
@@ -74,6 +77,6 @@ class SetupSharesWorkflow(
             offer
         }
 
-        return SharesSetupResult(shareType, offers)
+        return SharesSetupResult(shareType, offers, collections)
     }
 }

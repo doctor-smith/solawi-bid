@@ -52,7 +52,6 @@ class CreateAuctionWorkflowTest {
                     .setHeadless(headless)
                     .setSlowMo(slowMo)
             )
-            TestUtils().getCookie(browser, STORAGE_PATH)
         }
 
         @JvmStatic
@@ -119,6 +118,8 @@ class CreateAuctionWorkflowTest {
 
         val adminUsername = requireNotNull(System.getenv("TEST_USER")) { "TEST_USER must be set" }
         val adminPassword = requireNotNull(System.getenv("TEST_USER_PASSWORD")) { "TEST_USER_PASSWORD must be set" }
+        // Each case needs fresh auth state because logout can invalidate the saved session.
+        TestUtils().getCookie(browser, STORAGE_PATH)
         val adminUser = AdminTestUser(Username(adminUsername), Password(adminPassword), STORAGE_PATH)
 
         // 1. Admin creates Provider / Test-User

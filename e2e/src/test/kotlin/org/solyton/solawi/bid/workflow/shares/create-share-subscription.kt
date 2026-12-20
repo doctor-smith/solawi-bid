@@ -35,7 +35,7 @@ class CreateShareSubscriptionWorkflow(
         waitForLoadingToFinish()
 
         if (input.attachSepaMandate) {
-            sharesPage.attachSepaMandateToSubscription()
+            sharesPage.attachSepaMandateToSubscription(subscription.id)
             waitForLoadingToFinish()
         }
 

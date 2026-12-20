@@ -36,6 +36,7 @@ class CreateTestUserWorkflow(
             val onboarding = ProfileOnboardingPage(page)
             onboarding.openDashboard()
             if (onboarding.isRequired()) {
+                onboarding.assertRequired()
                 onboarding.openProfile()
                 val profile = PersonalDataPage(page).createProfile(
                     title = null,
@@ -52,10 +53,10 @@ class CreateTestUserWorkflow(
                     countryCode = "DE",
                     stateOrProvince = "DE-BW"
                 )
-                check(profile.isComplete()) { "The administrator profile is incomplete" }
+                check(profile.isComplete()) { "Administrator profile is incomplete" }
                 onboarding.openDashboard()
-                onboarding.assertNotRequired()
             }
+            onboarding.assertNotRequired()
 
             // TODO Want to navigate to userManagementPage by clicking on the right link. But the link is missing!
             //     Fix: Add rights and roles to the db by migration, so that the test user gets owner rights

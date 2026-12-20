@@ -20,20 +20,9 @@ import org.solyton.solawi.bid.workflow.banking.FiscalYearPeriod
 import org.solyton.solawi.bid.workflow.shares.*
 
 /**
- * End-to-end coverage for the Share Management module, workflow B2 from
- * `.junie/progress/share-management-e2e-progress.md`:
- *
- *   PendingActivation --(PROVIDER, ...)--> AwaitingAhcAuthorization --(..., ...)--> Subscribed
- *
- * Builds the same kind of isolated fixture organization as
- * `ShareSubscriptionApprovalWorkflowTest` (B1), reusing the same page objects, but with
- * a share offer that *requires* a SEPA payment-mandate authorization. On top of B1's
- * fixture, this additionally needs:
- *
- *   - A `CREDITOR` bank account for the organization itself.
- *   - A `DEBTOR` bank account for the subscribing member (TEST_USER).
- *   - A SEPA collection attached to the share offer.
- *   - A SEPA mandate attached to the resulting subscription.
+ * Covers SEPA mandate creation and display for a newly created member on an
+ * authorization-required offer. Provider approval and subsequent subscription
+ * status transitions are outside the assertions in this scenario.
  */
 class PaymentMandateAuthorizationWorkflowTest {
 
@@ -102,7 +91,7 @@ class PaymentMandateAuthorizationWorkflowTest {
                 val mandateReferencePrefix = "E2E$suffix"
 
                 // Setup entire share environment
-                run(SetupShareEnvironmentWorkflow(this)) withInput SetupShareEnvironmentInput(
+                val setup = run(SetupShareEnvironmentWorkflow(this)) withInput SetupShareEnvironmentInput(
                     organizationName = organizationName,
                     firstname = Firstname("Jane"),
                     lastname = Lastname("Roe"),
@@ -125,7 +114,13 @@ class PaymentMandateAuthorizationWorkflowTest {
                     )
                 )
 
-                // Member subscription - starts out as PendingActivation
+                val creditor = checkNotNull(setup.banking.creditorBankAccount)
+                val debtor = checkNotNull(setup.banking.debtorBankAccount)
+                check(creditor.userId.value == setup.organization.id) { "Creditor account belongs to another organization" }
+                check(debtor.userId.value == setup.userProfile.userId) { "Debtor account belongs to another member" }
+                val collection = setup.shares.collections.single()
+                check(collection.creditorBankAccountId == creditor.id) { "Collection uses another creditor account" }
+
                 val subscription = run(CreateShareSubscriptionWorkflow(this)) withInput CreateShareSubscriptionInput(
                     memberName = "Jane Roe",
                     fiscalYearKey = fiscalYearKey,
@@ -137,6 +132,9 @@ class PaymentMandateAuthorizationWorkflowTest {
                     attachSepaMandate = true
                 )
 
+                check(subscription.shareOfferId == setup.shares.offers.single().id) { "Subscription uses another offer" }
+                check(subscription.userProfileId == setup.userProfile.id) { "Subscription belongs to another profile" }
+
                 val sharesPage = SharesPage(page)
                 val shareSubscriptionManagement = sharesPage.ShareSubscriptionManagement()
                 shareSubscriptionManagement.open()
@@ -144,7 +142,9 @@ class PaymentMandateAuthorizationWorkflowTest {
                 val listOfSubscriptions = shareSubscriptionManagement.listOfSubscriptions()
 
                 // We added just one mandate to the subscription
-                assertThat(listOfSubscriptions.mandateEntry(subscription.id, "$collectionKey / $mandateReferencePrefix")).isVisible()
+                val entry = listOfSubscriptions.mandateEntry(subscription.id, "$collectionKey / $mandateReferencePrefix")
+                assertThat(entry).hasCount(1)
+                assertThat(entry).isVisible()
             }
         }
     }
