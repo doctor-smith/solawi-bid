@@ -679,7 +679,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROOF: ${{ steps.verify.outputs.proof }}
           PROD_EXPORT_PUBLIC: ${{ vars.PROD_EXPORT_PUBLIC }}
-          PROD_EXPORT_POLICY_SHA: ${{ fromJSON(steps.verify.outputs.proof).branch == 'main' && vars.PROD_EXPORT_POLICY_SHA || vars.HOTFIX_PROD_EXPORT_POLICY_SHA }}
+          PROD_EXPORT_POLICY_SHA: ${{ fromJSON(steps.verify.outputs.proof || '{}').branch == 'main' && vars.PROD_EXPORT_POLICY_SHA || vars.HOTFIX_PROD_EXPORT_POLICY_SHA }}
           Q_ATTEST_PUBLIC: ${{ vars.Q_ATTEST_PUBLIC }}
         run: python3 script/release/check_acceptance.py
 
@@ -959,7 +959,7 @@ jobs:
           FRONTEND_IMAGE: ${{ needs.publish-images.outputs.frontend }}
           BACKEND_IMAGE: ${{ needs.publish-images.outputs.backend }}
           PROD_EXPORT_PUBLIC: ${{ vars.PROD_EXPORT_PUBLIC }}
-          PROD_EXPORT_POLICY_SHA: ${{ fromJSON(needs.publish-images.outputs.proof).branch == 'main' && vars.PROD_EXPORT_POLICY_SHA || vars.HOTFIX_PROD_EXPORT_POLICY_SHA }}
+          PROD_EXPORT_POLICY_SHA: ${{ fromJSON(needs.publish-images.outputs.proof || '{}').branch == 'main' && vars.PROD_EXPORT_POLICY_SHA || vars.HOTFIX_PROD_EXPORT_POLICY_SHA }}
           Q_ATTEST_PUBLIC: ${{ vars.Q_ATTEST_PUBLIC }}
         run: |
           set -euo pipefail
