@@ -63,13 +63,11 @@ def check(root, proof, env):
         if env.get('REVIEWED'):
             require(report[role] == env[role.upper() + '_IMAGE'], 'Deployment image differs from acceptance')
     files = [candidate/'images.json', evidence/'report.json']
-    expiry = None
-    if proof['branch'] == 'main':
-        verify(evidence, proof, env['Q_ATTEST_PUBLIC'])
-        snapshot = json.loads((evidence/'snapshot.json').read_bytes())
-        expiry = snapshot['until']
-        files += [evidence/'snapshot.json', evidence/'snapshot.sig']
-    else:
+    verify(evidence, proof, env['Q_ATTEST_PUBLIC'])
+    snapshot = json.loads((evidence/'snapshot.json').read_bytes())
+    expiry = snapshot['until']
+    files += [evidence/'snapshot.json', evidence/'snapshot.sig']
+    if proof['branch'] != 'main':
         require(report.get('backupId') != 'absent', 'Hotfix requires an identified approved P backup')
     finished = acceptance_job(api(f'actions/runs/{run}/attempts/{attempt}/jobs?per_page=100'), proof)
     backups = api('actions/workflows/backup-database.yml/runs?branch=main&status=success&per_page=100')
@@ -91,3 +89,4 @@ def check(root, proof, env):
 
 if __name__ == '__main__':
     check(Path(os.environ['RUNNER_TEMP']), json.loads(os.environ['PROOF']), os.environ)
+

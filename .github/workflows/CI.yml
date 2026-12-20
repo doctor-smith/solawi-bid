@@ -1071,7 +1071,8 @@ jobs:
       source: production-clone
       candidate_run: ${{ format('{0}', github.run_id) }}
     secrets:
-      RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER: ${{ github.ref == 'refs/heads/main' && vars.INT_HANDOFF_ENABLED == 'true' && secrets.RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER || '' }}
-      RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY: ${{ github.ref == 'refs/heads/main' && vars.INT_HANDOFF_ENABLED == 'true' && secrets.RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY || '' }}
+      RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/hotfix/')) && vars.INT_HANDOFF_ENABLED == 'true' && secrets.RELEASE_ACCEPTANCE_Q_SNAPSHOT_READER || '' }}
+      RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/hotfix/')) && vars.INT_HANDOFF_ENABLED == 'true' && secrets.RELEASE_ACCEPTANCE_Q_SNAPSHOT_IDENTITY || '' }}
       ANON_PROD_SNAPSHOT_URL: ${{ startsWith(github.ref, 'refs/heads/hotfix/') && secrets.ANON_PROD_SNAPSHOT_URL || '' }}
       ACCEPTANCE_TEST_PASSWORD: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/hotfix/')) && secrets.ACCEPTANCE_TEST_PASSWORD || '' }}
+
