@@ -56,6 +56,15 @@ class AcceptanceHandoff(unittest.TestCase):
             self.assertIn("vars.HOTFIX_PROD_EXPORT_POLICY_SHA", matches[0])
             self.assertIn("vars.PROD_EXPORT_POLICY_SHA", matches[0])
 
+    def test_release_policy_expressions_handle_skipped_proof(self):
+        jobs = load("workflows/CI.yml")["jobs"]
+        for name in ("publish-images", "deploy"):
+            matches = [step["env"]["PROD_EXPORT_POLICY_SHA"]
+                       for step in jobs[name]["steps"]
+                       if "PROD_EXPORT_POLICY_SHA" in step.get("env", {})]
+            self.assertEqual(len(matches), 1)
+            self.assertIn("|| '{}'", matches[0])
+
     def test_password_reaches_clone_and_suite(self):
         inputs = next(s["with"] for s in steps if s.get("uses") == "./.github/actions/release-acceptance")
         self.assertEqual(inputs["test_password"],
