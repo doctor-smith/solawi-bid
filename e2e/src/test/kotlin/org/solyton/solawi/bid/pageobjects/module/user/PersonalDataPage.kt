@@ -6,6 +6,7 @@ import org.solyton.solawi.bid.*
 import org.solyton.solawi.bid.application.api.solawiApi
 import org.solyton.solawi.bid.module.user.data.api.userprofile.CreateUserProfile
 import org.solyton.solawi.bid.module.user.data.api.userprofile.UserProfile
+import org.solyton.solawi.bid.module.user.data.api.userprofile.isComplete
 import org.solyton.solawi.bid.module.values.Firstname
 import org.solyton.solawi.bid.module.values.Lastname
 import org.solyton.solawi.bid.module.values.PhoneNumber
@@ -97,6 +98,8 @@ class PersonalDataPage(private val page: Page) : TestPage(page, "app/private/dat
         PlaywrightAssertions.assertThat(modal).not().isVisible()
 
         val userProfile = response.decodeBodyTo<UserProfile>()
+        check(userProfile.isComplete()) { "Created personal profile is incomplete" }
+        PlaywrightAssertions.assertThat(page.getByDataId("private-data.page.profile.edit")).isVisible()
         return userProfile
     }
 }

@@ -62,6 +62,7 @@ class CreateProfileWorkflow(
         )
         recordLocalProfileName(profile.firstName, profile.lastName)
         navBar.moveToDashboard()
+        onboarding.assertNotRequired()
         return profile
     }
 }

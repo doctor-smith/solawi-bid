@@ -111,6 +111,8 @@ class BankingPage(private val page: Page) {
 
         page.clickOn("banking.page.legal-entity.create-button")
 
+        val modal = page.getByDataId("banking.modal.upsert-legal-entity.modal")
+        PlaywrightAssertions.assertThat(modal).isVisible()
         // basic data
         page.locator("#name").fill(name)
         page.locator("#legal-form").fill(legalForm)
@@ -134,24 +136,25 @@ class BankingPage(private val page: Page) {
 
         page.inputText("#city", "city")
 
-        page.waitForApi(
+        val created = page.waitForApi(
             api = solawiApi,
             keyOfEndpoint = CreateLegalEntity::class
         ) {
             page.clickOn("banking.modal.upsert-legal-entity.modal.submit-button")
         }.decodeBodyTo<ApiLegalEntity>()
 
-        // page.clickOn("banking.modal.upsert-legal-entity.modal.submit-button")
-
+        check(created.name == name) { "Unexpected legal entity created" }
+        PlaywrightAssertions.assertThat(modal).not().isVisible()
         page.waitForLoadingToFinish()
-        page.waitForSelector("text=$name")
+        PlaywrightAssertions.assertThat(locator).containsText(name)
 
         // Step 2: now that the legal entity exists, re-open the form via the "edit"
         // button and set the creditor id there, matching the only supported production
         // flow.
         page.clickOn("banking.page.legal-entity.edit-button")
 
-        page.locator("#creditor-id").fill(creditorId)
+        PlaywrightAssertions.assertThat(modal).isVisible()
+        modal.locator("#creditor-id").fill(creditorId)
 
         val legalEntity = page.waitForApi(
             api = solawiApi,
@@ -160,16 +163,16 @@ class BankingPage(private val page: Page) {
             page.clickOn("banking.modal.upsert-legal-entity.modal.submit-button")
         }.decodeBodyTo<ApiLegalEntity>()
 
-
-
+        check(legalEntity.legalEntityId == created.legalEntityId) { "Updated a different legal entity" }
+        PlaywrightAssertions.assertThat(modal).not().isVisible()
         page.waitForLoadingToFinish()
-        page.waitForSelector("text=$creditorId")
+        PlaywrightAssertions.assertThat(locator).containsText(creditorId)
 
         legalEntity
     }
 
     /**
-     * Creates a `CREDITOR` bank account for the organization itself, used as the
+     * Creates a bank account for the organization itself, used as the
      * target account for SEPA collections attached to share offers.
      */
     fun createCreditorBankAccount(
@@ -181,28 +184,20 @@ class BankingPage(private val page: Page) {
         open()
         page.clickOn("banking.page.creditor-bank-accounts.create-button")
 
-        page.locator("#account-holder").fill(accountHolder)
-        page.locator("#iban").fill(iban)
-        page.locator("#bic").fill(bic)
-        page.locator("#description").fill(description)
+        val modal = page.getByDataId("banking.upsert-bank-account.modal")
+        PlaywrightAssertions.assertThat(modal).isVisible()
+        modal.locator("#account-holder").fill(accountHolder)
+        modal.locator("#iban").fill(iban)
+        modal.locator("#bic").fill(bic)
+        modal.locator("#description").fill(description)
 
-        // Account type defaults to DEBTOR - must explicitly switch to CREDITOR.
-        // page.clickOn("bank-account-form.account-type-dropdown")
-        // page.clickOn("bank-account-form.account-type-dropdown.option.CREDITOR")
-
-        // isActive starts unset (null) until explicitly chosen once - required for submit.
-        // page.clickOn("bank-account-form.is-active-dropdown")
-        // page.clickOn("bank-account-form.is-active-dropdown.option.TRUE")
-
-        val bankAccount = page.waitForApi(
-            api = solawiApi,
-            keyOfEndpoint = CreateBankAccount::class
-        ) {
-
-            page.clickOn("banking.upsert-bank-account.modal.submit-button")
-        }.decodeBodyTo<ApiBankAccount>()
-
-        bankAccount
+        // The organization card identifies creditor accounts by provider ID, even for DEBTOR.
+        val account = submitBankAccount(modal, iban)
+        check(account.accountHolder == accountHolder && account.description == description) {
+            "Unexpected organization account holder or description"
+        }
+        PlaywrightAssertions.assertThat(locator.getByText(iban, Locator.GetByTextOptions().setExact(true))).isVisible()
+        account
     }
 
     /**
@@ -237,18 +232,23 @@ class BankingPage(private val page: Page) {
         select.click()
         PlaywrightAssertions.assertThat(modal.getByDataId("$form.search-list.deselect.$userId")).isVisible()
 
-        page.locator("#account-holder").fill(accountHolder)
-        page.locator("#iban").fill(iban)
-        page.locator("#bic").fill(bic)
+        modal.locator("#account-holder").fill(accountHolder)
+        modal.locator("#iban").fill(iban)
+        modal.locator("#bic").fill(bic)
+        modal.getByDataId("bank-account-form.is-active-dropdown").click()
+        modal.getByDataId("bank-account-form.is-active-dropdown.option.TRUE").click()
 
-        // Account type already defaults to DEBTOR, but isActive still needs an explicit pick.
-        page.clickOn("bank-account-form.is-active-dropdown")
-        page.clickOn("bank-account-form.is-active-dropdown.option.TRUE")
+        val account = submitBankAccount(modal, iban)
+        check(account.accountType == ApiAccountType.DEBTOR && account.userId.value == userId) {
+            "Debtor account does not match the selected user"
+        }
+        PlaywrightAssertions.assertThat(locator.getByText(iban, Locator.GetByTextOptions().setExact(true))).isVisible()
+        account
+    }
 
-        val submitButton = page.getByDataId("banking.upsert-bank-account.modal.submit-button")
+    private fun submitBankAccount(modal: Locator, iban: String): ApiBankAccount {
+        val submitButton = modal.getByDataId("banking.upsert-bank-account.modal.submit-button")
         PlaywrightAssertions.assertThat(submitButton).isEnabled()
-
-
         val bankAccount = page.waitForApi(
             api = solawiApi,
             keyOfEndpoint = CreateBankAccount::class
@@ -256,11 +256,9 @@ class BankingPage(private val page: Page) {
             submitButton.click()
         }.decodeBodyTo<ApiBankAccount>()
 
-
-
+        check(bankAccount.isActive && bankAccount.iban.value == iban) { "Expected the submitted active bank account" }
         PlaywrightAssertions.assertThat(modal).not().isVisible()
-
-        bankAccount
+        return bankAccount
     }
 
     /** Creates a fiscal year running from [start] to [end] (format `YYYY-MM-DD`). */

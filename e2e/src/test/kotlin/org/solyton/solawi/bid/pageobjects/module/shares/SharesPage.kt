@@ -365,10 +365,10 @@ class SharesPage(private val page: Page) {
         )
 
     @Suppress("FunctionName")
-    fun AttachOrUpsertSepaMandateModal(): AttachOrUpsertSepaMandateModal =
+    fun AttachOrUpsertSepaMandateModal(subscriptionId: String): AttachOrUpsertSepaMandateModal =
         AttachOrUpsertSepaMandateModal(
             page.getByDataId("${AttachOrUpsertSepaMandateModal.BASE_ID}.modal"),
-            page.getByPartialDataId(".attach-or-upsert-sepa-mandate-button").first()
+            page.getByDataId("shares.page.share-subscription.$subscriptionId.attach-or-upsert-sepa-mandate-button")
         )
 
     @Suppress("FunctionName")
@@ -488,6 +488,7 @@ class SharesPage(private val page: Page) {
         PlaywrightAssertions.assertThat(modal.trigger).isVisible()
         modal.trigger.click()
 
+        PlaywrightAssertions.assertThat(modal.collectionKeyInput()).isVisible()
         modal.bankAccountDropdown().click()
         modal.bankAccountOption("$creditorAccountHolder / $creditorAccountDescription").click()
 
@@ -504,18 +505,23 @@ class SharesPage(private val page: Page) {
             submitButton.click()
         }.decodeBodyTo<ApiSepaCollection>()
 
+        check(collection.referenceIds.any { it.value == shareOffer.id }) { "Collection is missing the offer reference" }
+        check(collection.collectionKey.value == collectionKey && collection.mandateReferencePrefix.value == mandateReferencePrefix) {
+            "Unexpected SEPA collection key or mandate reference prefix"
+        }
+        PlaywrightAssertions.assertThat(modal.collectionKeyInput()).not().isVisible()
         return collection
     }
 
     /**
-     * Attaches/creates a SEPA mandate for the (single) existing share subscription. The
+     * Attaches/creates a SEPA mandate for the specified share subscription. The
      * "Upsert" dialog pre-fills every field with sensible defaults (debtor name, the
      * only available SEPA collection, today's date, status ACTIVE), but its internal
      * "selected mandate" state stays null - and submit silently no-ops - until at least
      * one field's change callback has fired, so the status dropdown is re-selected to
      * its own current value to trigger it.
      */
-    fun attachSepaMandateToSubscription(): ApiSepaMandate = with(ShareSubscriptionManagement()) {
+    fun attachSepaMandateToSubscription(subscriptionId: String): ApiSepaMandate = with(ShareSubscriptionManagement()) {
         open()
         val statusFilter = ShareSubscriptionManagement.StatusFilter(
             locator = locator.getByDataId("shares.page.share-subscription.status-dropdown.wrapper")
@@ -525,13 +531,15 @@ class SharesPage(private val page: Page) {
             page.waitForLoadingToFinish()
         }
 
-        val modal = AttachOrUpsertSepaMandateModal()
+        val modal = AttachOrUpsertSepaMandateModal(subscriptionId)
         PlaywrightAssertions.assertThat(modal.trigger).isEnabled()
         modal.trigger.click()
 
+        PlaywrightAssertions.assertThat(modal.locator).isVisible()
         modal.statusDropdown().click()
         modal.statusOption("ACTIVE").click()
 
+        PlaywrightAssertions.assertThat(modal.submitButton()).isEnabled()
         val sepaMandate = page.waitForApi(
             api = solawiApi,
             keyOfEndpoint = CreateSepaMandate::class
@@ -539,6 +547,8 @@ class SharesPage(private val page: Page) {
             modal.submitButton().click()
         }.decodeBodyTo<ApiSepaMandate>()
 
+        check(sepaMandate.referenceIds.any { it.value == subscriptionId }) { "Mandate is missing the subscription reference" }
+        PlaywrightAssertions.assertThat(modal.locator).not().isVisible()
         return sepaMandate
     }
 

@@ -73,6 +73,7 @@ class SetupBankingWorkflow(
                 bic = creditor.bic,
                 description = creditor.description
             )
+            check(account.userId.value == legalEntity.partyId.value) { "Creditor account belongs to another party" }
             waitForLoadingToFinish()
             account
         }
