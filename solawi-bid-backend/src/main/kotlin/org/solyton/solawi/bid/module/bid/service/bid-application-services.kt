@@ -3,6 +3,7 @@ package org.solyton.solawi.bid.module.bid.service
 import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.insertAndGetId
+import org.jetbrains.exposed.sql.selectAll
 import org.solyton.solawi.bid.module.application.exception.ApplicationException
 import org.solyton.solawi.bid.module.application.schema.ApplicationEntity
 import org.solyton.solawi.bid.module.application.schema.ApplicationsTable
@@ -14,6 +15,7 @@ import org.solyton.solawi.bid.module.permission.repository.RightRoleContextIds
 import org.solyton.solawi.bid.module.permission.repository.cloneRightRoleContextWrtRoles
 import org.solyton.solawi.bid.module.permission.repository.createChild
 import org.solyton.solawi.bid.module.permission.schema.ContextEntity
+import org.solyton.solawi.bid.module.permission.schema.ContextsTable
 import org.solyton.solawi.bid.module.permission.schema.RoleEntity
 import org.solyton.solawi.bid.module.permission.schema.RolesTable
 import org.solyton.solawi.bid.module.permission.schema.UserRoleContext
@@ -109,11 +111,18 @@ fun Transaction.addUserAsOwnerToContext(userId: UUID, contextId: UUID) : List<UU
     )
 }
 
-@Suppress("UnusedParameter")
 fun Transaction.assignAuctionRoles(uuid: UUID, contextId: UUID, vararg roleNames: String) : List<UUID> {
     val roles = RoleEntity.find { RolesTable.name inList listOf(*roleNames) }.toList()
-    return roles.map{role ->
-        UserRoleContext.insertAndGetId {
+    if (roles.isEmpty()) return emptyList()
+
+    // Serialize grants even when the first assignment does not exist yet.
+    ContextsTable.select(ContextsTable.id).where { ContextsTable.id eq contextId }.forUpdate().single()
+    val existing = UserRoleContext.selectAll().where {
+        (UserRoleContext.userId eq uuid) and (UserRoleContext.contextId eq contextId)
+    }.forUpdate().associate { it[UserRoleContext.roleId] to it[UserRoleContext.id].value }
+
+    return roles.map { role ->
+        existing[role.id] ?: UserRoleContext.insertAndGetId {
             it[UserRoleContext.userId] = uuid
             it[roleId] = role.id
             it[UserRoleContext.contextId] = contextId

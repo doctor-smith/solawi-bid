@@ -34,6 +34,7 @@ import org.solyton.solawi.bid.module.bid.data.api.*
 import org.solyton.solawi.bid.module.bid.data.api.Auctions as ApiAuctions
 import org.solyton.solawi.bid.module.bid.data.values.AuctionId
 import org.solyton.solawi.bid.module.bid.schema.*
+import org.solyton.solawi.bid.module.bid.service.addUserAsOwnerToContext
 import org.solyton.solawi.bid.module.bid.service.assignAuctionRoles
 import org.solyton.solawi.bid.module.permission.repository.cloneRightRoleContext
 import org.solyton.solawi.bid.module.permission.repository.createRootContext
@@ -41,6 +42,7 @@ import org.solyton.solawi.bid.module.permission.repository.createRightIfNotExist
 import org.solyton.solawi.bid.module.permission.schema.ContextEntity
 import org.solyton.solawi.bid.module.permission.schema.ContextsTable
 import org.solyton.solawi.bid.module.permission.schema.RoleRightContexts
+import org.solyton.solawi.bid.module.permission.schema.RolesTable
 import org.solyton.solawi.bid.module.permission.schema.UserRoleContext
 import org.solyton.solawi.bid.module.testFramework.getTestToken
 import org.solyton.solawi.bid.module.user.schema.OrganizationEntity
@@ -52,6 +54,63 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 class AuctionAuthorizationRoutingTests {
+    @Api @Test
+    fun repeatingAuctionOwnerGrantsOnlyAddsMissingRoles() = runBlocking {
+        val url = "jdbc:h2:mem:auction_authz_${UUID.randomUUID()};DB_CLOSE_DELAY=-1"
+        testApplication {
+            environment {
+                config = HoconApplicationConfig(
+                    ConfigFactory.parseString("database.url = \"$url\"")
+                        .withFallback(ConfigFactory.parseFile(File("src/test/resources/bid.api.test.conf"))).resolve()
+                )
+            }
+            client.getTestToken(manager)
+            val database = Database.connect(url, driver = "org.h2.Driver", user = "root", password = "")
+            transaction(database) {
+                val actor = findUserId(manager)
+                val target = createRootContext("Owner grants").id.value
+                val other = createRootContext("Other grants").id.value
+                val expected = setOf(
+                    "USER", "OWNER", "AUCTION_TEAMMATE", "AUCTION_MANAGER",
+                    "AUCTION_TEAM_MANAGER", "AUCTION_MODERATOR"
+                )
+                val names = RolesTable.selectAll().associate { it[RolesTable.id] to it[RolesTable.name] }
+                fun snapshot() = UserRoleContext.selectAll().associate {
+                    it[UserRoleContext.id].value to Triple(
+                        it[UserRoleContext.userId], it[UserRoleContext.contextId].value,
+                        names.getValue(it[UserRoleContext.roleId])
+                    )
+                }
+
+                assignAuctionRoles(actor, other, "OWNER")
+                assignAuctionRoles(actor, target, "AUCTION_MANAGER", "BIDDER")
+                val before = snapshot()
+                val ids = addUserAsOwnerToContext(actor, target).toSet()
+                val first = snapshot()
+                assertEquals(before, first.filterKeys { it in before })
+                assertEquals(before.size + 5, first.size)
+                assertEquals(6, ids.size)
+                assertEquals(expected.map { Triple(actor, target, it) }.toSet(), ids.map { first.getValue(it) }.toSet())
+                repeat(3) {
+                    assertEquals(ids, addUserAsOwnerToContext(actor, target).toSet())
+                    assertEquals(first, snapshot())
+                }
+
+                // Historical duplicates must survive unchanged until the separate cleanup.
+                val ownerRole = names.entries.single { it.value == "OWNER" }.key
+                UserRoleContext.insert {
+                    it[UserRoleContext.userId] = actor
+                    it[UserRoleContext.contextId] = target
+                    it[UserRoleContext.roleId] = ownerRole
+                }
+                val withDuplicate = snapshot()
+                assertEquals(first.size + 1, withDuplicate.size)
+                addUserAsOwnerToContext(actor, target)
+                assertEquals(withDuplicate, snapshot())
+            }
+        }
+    }
+
     @Api @Test
     fun existingAuctionResourcesAreBoundToTheirStoredContext() = runBlocking {
         val url = "jdbc:h2:mem:auction_authz_${UUID.randomUUID()};DB_CLOSE_DELAY=-1"
