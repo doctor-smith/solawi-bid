@@ -892,7 +892,7 @@ jobs:
 
   hotfix-review:
     needs: ops-decision
-    if: ${{ needs.ops-decision.result == 'success' && needs.ops-decision.outputs.decision == 'REVIEW_REQUIRED' }}
+    if: ${{ !cancelled() && needs.ops-decision.result == 'success' && needs.ops-decision.outputs.decision == 'REVIEW_REQUIRED' }}
     environment: Production-Review
     permissions: {}
     runs-on: ubuntu-latest
