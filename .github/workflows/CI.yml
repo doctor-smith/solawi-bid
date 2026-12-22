@@ -5,10 +5,20 @@
 # See /COMPONENTS.md and /LICENSES/Apache-2.0.txt. Licensing note added 2026-12-12.
 name: Continuous Integration
 run-name: >-
-  ${{ (startsWith(github.ref, 'refs/heads/hotfix/') && format('Hotfix → Prod (src={0})', github.ref_name))
-      || (startsWith(github.ref, 'refs/tags/') && format('Main → Prod ({0})', github.ref_name))
-      || (github.ref == 'refs/heads/main' && format('Main → Staging ({0})', github.ref_name))
-      || format('Feature → Dev ({0})', github.ref_name) }}
+  ${{ github.ref_type == 'tag' &&
+      (
+        contains(vars.HOTFIX_CANDIDATE, format('"{0}"', github.ref_name)) &&
+        contains(vars.HOTFIX_CANDIDATE, format('"{0}"', github.sha)) &&
+        fromJSON(vars.HOTFIX_CANDIDATE).tag == github.ref_name &&
+        fromJSON(vars.HOTFIX_CANDIDATE).sha == github.sha &&
+        startsWith(fromJSON(vars.HOTFIX_CANDIDATE).branch, 'hotfix/SMA-') &&
+        endsWith(fromJSON(vars.HOTFIX_CANDIDATE).branch, format('-{0}', github.ref_name)) &&
+        format('Hotfix → Prod ({0}, src={1})', github.ref_name, fromJSON(vars.HOTFIX_CANDIDATE).branch) ||
+        format('Main → Prod ({0})', github.ref_name)
+      ) ||
+      startsWith(github.ref, 'refs/heads/hotfix/') && format('Hotfix → Prod (src={0})', github.ref_name) ||
+      github.ref == 'refs/heads/main' && format('Main → Staging ({0})', github.ref_name) ||
+      format('Feature → Dev ({0})', github.ref_name) }}
 
 on:
   push:
