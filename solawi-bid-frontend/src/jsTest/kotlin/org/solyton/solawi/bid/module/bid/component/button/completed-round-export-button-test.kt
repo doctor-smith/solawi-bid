@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 @OptIn(ComposeWebExperimentalTestsApi::class)
 class CompletedRoundExportButtonTest {
     @Test
-    fun onlyExportRightInTheAuctionContextEnablesTheCompletedRoundButton() = runComposeTest {
+    fun completedRoundButtonsShareAnExportNameAndRequireTheRightInTheAuctionContext() = runComposeTest {
         val exportRole = Role(rights = listOf(Right(rightName = "EXPORT_RESULTS", rightDescription = "")))
         val manager = User(
             username = "csv-manager@example.test",
@@ -46,5 +46,13 @@ class CompletedRoundExportButtonTest {
         button("foreign").click()
         button("denied").click()
         assertEquals(listOf("allowed"), exports)
+
+        for (roundId in listOf("allowed", "foreign", "denied")) {
+            assertEquals(
+                "CSV-Ergebnisse exportieren",
+                button(roundId).getAttribute("aria-label"),
+                "Completed-round export label for $roundId"
+            )
+        }
     }
 }
