@@ -110,6 +110,12 @@ via the helper script so they are pointed at the dedicated environment
 ```shell
 ./script/e2e-local.sh test
 ```
+To run only the version info overlay test in the dedicated E2E environment,
+start that environment first and configure its owner/test user as described
+above. The command resets its database by default:
+```shell
+./script/e2e-local.sh filterTest org.solyton.solawi.bid.test.application.VersionInfoTest.test_versionInfo_labelAndOverlayDisplaysCorrectData
+```
 Running `./gradlew :e2e:test` directly instead will use the default
 `http://localhost:8080` and therefore test against the regular development
 environment, unless `E2E_BASE_URL` is set manually.
