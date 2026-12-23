@@ -105,7 +105,8 @@ class VersionInfoTest {
                 versionInfoContainer.locator("div").first().click()
 
                 // 3. Prüfen, ob das Overlay ("Version Info") sichtbar wird
-                val overlayHeader = page.locator("text=Version Info")
+                val overlayHeader = versionInfoContainer.locator("span:text-is('Version Info')")
+                assertThat(overlayHeader).hasCount(1)
                 assertThat(overlayHeader).isVisible()
 
                 // 4. Prüfen, ob Environment und Username im Overlay korrekt angezeigt werden
@@ -116,7 +117,8 @@ class VersionInfoTest {
                 assertThat(userValue).hasText(expectedUser)
 
                 // 5. Prüfen, ob Frontend- und Backend-Sektionen sowie Versions- und Commit-Zeilen vorhanden sind
-                val frontendSection = page.locator("text=FRONTEND")
+                val frontendSection = versionInfoContainer.locator("span:text-is('FRONTEND')")
+                assertThat(frontendSection).hasCount(1)
                 assertThat(frontendSection).isVisible()
 
                 val feVersionRow = versionInfoContainer.locator("xpath=.//span[text()='FRONTEND']/following-sibling::div[span[text()='Version']][1]")
@@ -125,7 +127,8 @@ class VersionInfoTest {
                 val feCommitRow = versionInfoContainer.locator("xpath=.//span[text()='FRONTEND']/following-sibling::div[span[text()='Commit']][1]")
                 assertThat(feCommitRow).isVisible()
 
-                val backendSection = page.locator("text=BACKEND")
+                val backendSection = versionInfoContainer.locator("span:text-is('BACKEND')")
+                assertThat(backendSection).hasCount(1)
                 assertThat(backendSection).isVisible()
 
                 val beVersionRow = versionInfoContainer.locator("xpath=.//span[text()='BACKEND']/following-sibling::div[span[text()='Version']][1]")
