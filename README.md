@@ -117,6 +117,8 @@ Instead of manually compiling and executing a Kotlin/JS project every time you w
 
 ## Tests
 
+[Interactive UI pilot 001](docs/breed-ui-pilot-001.md) describes the proposed component preview and its acceptance checks.
+
 ### Run E2E-Tests locally
 Running the e2e-tests against your regular local development environment is
 not safe, since the tests write to the database. Instead, use the dedicated,
